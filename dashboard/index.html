@@ -25,7 +25,7 @@
       color: var(--text);
       line-height: 1.5;
     }
-    header {
+    body > header {
       padding: 20px 28px;
       border-bottom: 1px solid var(--border);
       display: flex;
@@ -36,8 +36,8 @@
       top: 0;
       z-index: 10;
     }
-    header h1 { margin: 0; font-size: 20px; }
-    header span { color: var(--muted); font-size: 13px; }
+    body > header h1 { margin: 0; font-size: 20px; }
+    body > header span { color: var(--muted); font-size: 13px; }
     main { max-width: 1280px; margin: 0 auto; padding: 24px; display: grid; gap: 20px; }
     .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
     .card {
@@ -89,13 +89,17 @@
       gap: 16px;
       margin-top: 12px;
     }
+    .detail-box > div { min-width: 0; }
     pre {
       background: var(--bg);
       padding: 12px;
       border-radius: 8px;
-      overflow-x: auto;
+      overflow: auto;
+      height: 520px;
+      margin: 0;
       font-size: 12px;
       color: #cbd5e1;
+      border: 1px solid var(--border);
     }
     @media (max-width: 820px) { .detail-box { grid-template-columns: 1fr; } }
   </style>
@@ -156,7 +160,12 @@
         </div>
         <div>
           <h3>상세페이지 미리보기</h3>
-          <div id="detail-html" style="background:#fff;color:#111;padding:14px;border-radius:8px;max-height:320px;overflow:auto;"></div>
+          <iframe
+            id="detail-frame"
+            sandbox
+            title="상세페이지 미리보기"
+            style="width:100%;height:520px;border:1px solid var(--border);border-radius:8px;background:#fff;"
+          ></iframe>
         </div>
       </div>
     </section>
@@ -213,13 +222,35 @@
     async function inspectProduct(id) {
       const res = await fetch(`/api/products/${id}`);
       const p = await res.json();
-      document.getElementById('detail-panel').style.display = 'block';
+      const panel = document.getElementById('detail-panel');
+      panel.style.display = 'block';
       document.getElementById('detail-compliance').textContent = JSON.stringify({
         compliance: p.compliance,
         pricing: p.pricing_by_market,
         categories: p.matched_categories
       }, null, 2);
-      document.getElementById('detail-html').innerHTML = p.localization.detail_page_html;
+      const previewDoc = `<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body { margin: 0; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif; color: #0f172a; background: #fff; line-height: 1.6; font-size: 14px; }
+    .ddongle-detail header { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; }
+    .ddongle-detail header h1 { margin: 0; font-size: 18px; color: #0f172a; }
+    .ddongle-detail section { margin-bottom: 18px; }
+    .ddongle-detail h2, .ddongle-detail h3 { margin: 0 0 8px; font-size: 15px; color: #1e293b; }
+    .ddongle-detail .notice { background: #eff6ff; border-left: 4px solid #3b82f6; padding: 12px 14px; border-radius: 6px; }
+    .ddongle-detail .policy { background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px 14px; border-radius: 6px; color: #475569; font-size: 13px; }
+    .ddongle-detail ul { margin: 6px 0 0; padding-left: 20px; }
+    .ddongle-detail table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+    .ddongle-detail th, .ddongle-detail td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+    .ddongle-detail th { background: #f1f5f9; color: #334155; font-weight: 600; }
+  </style>
+</head>
+<body>${p.localization.detail_page_html}</body>
+</html>`;
+      document.getElementById('detail-frame').srcdoc = previewDoc;
+      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
     async function reviewProduct(id, decision) {
