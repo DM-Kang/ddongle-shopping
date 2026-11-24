@@ -44,12 +44,14 @@ ddongle-shopping/
    cp .env.example .env
    mkdir -p secrets
    ```
-2. 컨테이너 빌드 및 실행 (코드 구현 이후):
+2. 컨테이너 빌드 및 실행 (호스트 포트 `8800` 사용, `SFC-Studio`의 `8765-8766`과 분리):
    ```sh
    docker compose up -d --build
    # 비동기 워커(Celery)까지 함께 실행할 경우:
    docker compose --profile worker up -d --build
    ```
+   - 로컬 접속: `http://127.0.0.1:8800`
+   - Tailscale Serve 연동: `tailscale serve --bg --https=8800 http://127.0.0.1:8800` (`https://<tailscale-host>:8800`)
 
 ## 문서 바로가기
 - [시스템 아키텍처 설계서](docs/ARCHITECTURE.md)
