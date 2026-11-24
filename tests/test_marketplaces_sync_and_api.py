@@ -135,6 +135,70 @@ class MarketplacesSyncAndApiTests(unittest.TestCase):
         self.assertEqual(body2["processed_count"], 0)
         self.assertGreaterEqual(body2["skipped_duplicates"], 3)
 
+    def test_order_to_china_purchase_customs_and_domestic_dispatch(self) -> None:
+        # Prepare and publish a product first.
+        proc = self.client.post(
+            "/api/pipeline/process",
+            json={
+                "source_url": "https://detail.1688.com/offer/741239851201.html",
+                "business_model": "buying_agency",
+                "target_margin_rate": 0.30,
+            },
+        )
+        pid = proc.json()["product_id"]
+        self.client.post(f"/api/products/{pid}/review", json={"decision": "APPROVED"})
+        self.client.post(
+            f"/api/products/{pid}/publish",
+            json={"marketplaces": ["NAVER", "COUPANG"]},
+        )
+
+        # 1. Invalid PCCC order must halt at HOLD_INVALID_PCCC, then recover on PATCH /pccc.
+        bad_order_res = self.client.post(
+            "/api/orders/collect",
+            json={
+                "marketplace": "NAVER",
+                "buyer_name": "이영희",
+                "pccc": "BAD_CODE",
+                "quantity": 1,
+                "auto_fulfill": True,
+            },
+        )
+        self.assertEqual(bad_order_res.status_code, 200)
+        bad_order = bad_order_res.json()["orders"][0]
+        self.assertEqual(bad_order["fulfillment_status"], "HOLD_INVALID_PCCC")
+        self.assertIsNone(bad_order["china_purchase"])
+
+        fixed_res = self.client.patch(
+            f"/api/orders/{bad_order['order_id']}/pccc",
+            json={"pccc": "P987654321098", "retry_fulfill": True},
+        )
+        self.assertEqual(fixed_res.status_code, 200)
+        fixed_order = fixed_res.json()
+        self.assertEqual(fixed_order["fulfillment_status"], "DOMESTIC_DISPATCHED")
+        self.assertIsNotNone(fixed_order["china_purchase"])
+        self.assertIsNotNone(fixed_order["forwarder"])
+        self.assertEqual(fixed_order["customs"]["clearance_status"], "CLEARED")
+        self.assertTrue(fixed_order["domestic_dispatch"]["marketplace_notified"])
+        self.assertTrue(fixed_order["tracking_number"])
+
+        # 2. Negative-margin guard must halt China purchase if source price spikes.
+        surge_order = self.client.post(
+            "/api/orders/collect",
+            json={
+                "marketplace": "COUPANG",
+                "buyer_name": "박철수",
+                "pccc": "P123456789012",
+                "quantity": 1,
+                "auto_fulfill": False,
+            },
+        ).json()["orders"][0]
+        halted = self.client.post(
+            f"/api/orders/{surge_order['order_id']}/fulfill",
+            json={"observed_price_cny": 500.0},
+        ).json()
+        self.assertEqual(halted["fulfillment_status"], "HOLD_NEGATIVE_MARGIN")
+        self.assertIsNone(halted["china_purchase"])
+
 
 if __name__ == "__main__":
     unittest.main()

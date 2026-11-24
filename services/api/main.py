@@ -13,6 +13,10 @@ from services.api.pipeline import SourcingPipelineOrchestrator
 from services.marketplaces.coupang import CoupangWingAdapter
 from services.marketplaces.naver import NaverSmartStoreAdapter
 from services.sourcing.demand import DemandAnalyzer
+from services.sync.fulfillment import (
+    MarketplaceOrderCollector,
+    OrderFulfillmentOrchestrator,
+)
 from services.sync.monitor import SyncService
 from shared.config import Settings, get_settings
 from shared.schemas import (
@@ -94,6 +98,33 @@ class PCCCValidateRequest(BaseModel):
     recipient_name: str
 
 
+class CollectOrderRequest(BaseModel):
+    """Collect live paid orders or simulate a buyer checkout for a listed product."""
+
+    marketplace: MarketplaceType = MarketplaceType.NAVER
+    marketplace_product_id: str | None = None
+    buyer_name: str = "김동글"
+    pccc: str = "P123456789012"
+    quantity: int = Field(default=1, ge=1, le=50)
+    shipping_address: str = "서울특별시 강남구 테헤란로 152"
+    auto_fulfill: bool = False
+
+
+class FulfillOrderRequest(BaseModel):
+    """Execute China auto-purchase -> forwarder -> customs -> domestic courier dispatch."""
+
+    observed_price_cny: float | None = Field(default=None, gt=0)
+    observed_in_stock: bool = True
+    force_approve_cap: bool = False
+
+
+class UpdateOrderPCCCRequest(BaseModel):
+    """Update a held order's PCCC and optionally retry fulfillment."""
+
+    pccc: str
+    retry_fulfill: bool = True
+
+
 def create_app(
     settings: Settings | None = None,
     repo: ProductRepository | None = None,
@@ -106,6 +137,8 @@ def create_app(
     naver_adapter = NaverSmartStoreAdapter(settings=cfg, repo=repository)
     coupang_adapter = CoupangWingAdapter(settings=cfg)
     sync_service = SyncService(settings=cfg, repo=repository)
+    order_collector = MarketplaceOrderCollector(settings=cfg, repo=repository)
+    fulfillment_orchestrator = OrderFulfillmentOrchestrator(settings=cfg, repo=repository)
 
     application = FastAPI(title="ddongle-shopping API", version="0.1.0")
 
@@ -253,6 +286,58 @@ def create_app(
     def validate_pccc(req: PCCCValidateRequest) -> dict[str, Any]:
         res = sync_service.validate_pccc(req.pccc, req.recipient_name)
         return res.model_dump(mode="json")
+
+    @application.get("/api/orders")
+    def list_orders() -> list[dict[str, Any]]:
+        return [o.model_dump(mode="json") for o in repository.list_orders()]
+
+    @application.post("/api/orders/collect")
+    def collect_orders(req: CollectOrderRequest) -> dict[str, Any]:
+        try:
+            orders = order_collector.collect_orders(
+                marketplace=req.marketplace,
+                simulated_order={
+                    "marketplace": req.marketplace.value,
+                    "marketplace_product_id": req.marketplace_product_id,
+                    "buyer_name": req.buyer_name,
+                    "pccc": req.pccc,
+                    "quantity": req.quantity,
+                    "shipping_address": req.shipping_address,
+                },
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        if req.auto_fulfill:
+            orders = [
+                fulfillment_orchestrator.fulfill_order(o.order_id)
+                for o in orders
+            ]
+        return {"orders": [o.model_dump(mode="json") for o in orders]}
+
+    @application.post("/api/orders/{order_id}/fulfill")
+    def fulfill_order(order_id: str, req: FulfillOrderRequest) -> dict[str, Any]:
+        try:
+            order = fulfillment_orchestrator.fulfill_order(
+                order_id=order_id,
+                observed_price_cny=req.observed_price_cny,
+                observed_in_stock=req.observed_in_stock,
+                force_approve_cap=req.force_approve_cap,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return order.model_dump(mode="json")
+
+    @application.patch("/api/orders/{order_id}/pccc")
+    def update_order_pccc(order_id: str, req: UpdateOrderPCCCRequest) -> dict[str, Any]:
+        order = repository.get_order(order_id)
+        if not order:
+            raise HTTPException(status_code=404, detail="주문을 찾을 수 없습니다.")
+        order.pccc = req.pccc.strip().upper()
+        repository.save_order(order)
+        if req.retry_fulfill:
+            order = fulfillment_orchestrator.fulfill_order(order_id=order_id)
+        return order.model_dump(mode="json")
 
     @application.get("/auth/naver/start")
     def naver_oauth_start(seller_id: str = Query(default="default")) -> RedirectResponse:

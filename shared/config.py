@@ -63,6 +63,17 @@ class Settings(BaseSettings):
     kipris_api_key: str = Field(default="", alias="KIPRIS_API_KEY")
     customs_unipass_api_key: str = Field(default="", alias="CUSTOMS_UNIPASS_API_KEY")
 
+    # Fulfillment, Auto-Purchase & Freight Forwarder (배대지)
+    auto_purchase_enabled: bool = Field(default=True, alias="DDONGLE_AUTO_PURCHASE_ENABLED")
+    max_auto_purchase_cny: float = Field(default=500.0, alias="DDONGLE_MAX_AUTO_PURCHASE_CNY")
+    forwarder_api_url: str = Field(default="", alias="FORWARDER_API_URL")
+    forwarder_api_key: str = Field(default="", alias="FORWARDER_API_KEY")
+    forwarder_warehouse_address: str = Field(
+        default="浙江省义乌市福田街道物流中心88号 (Suite: DDONGLE-01)",
+        alias="FORWARDER_WAREHOUSE_ADDRESS",
+    )
+    default_domestic_courier: str = Field(default="CJ", alias="DEFAULT_DOMESTIC_COURIER")
+
     # Pricing Defaults
     default_cny_to_krw: float = 195.0
     default_cny_per_usd: float = 7.25

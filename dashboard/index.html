@@ -84,9 +84,9 @@
       font-size: 11px;
       font-weight: 700;
     }
-    .PASS, .APPROVED, .SYNCED { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
-    .REVIEW, .PENDING_REVIEW { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
-    .BLOCK, .REJECTED, .FAILED { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+    .PASS, .APPROVED, .SYNCED, .DOMESTIC_DISPATCHED { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
+    .REVIEW, .PENDING_REVIEW, .NEW, .PCCC_VERIFIED, .CHINA_PURCHASED, .FORWARDER_SUBMITTED, .CUSTOMS_CLEARED { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+    .BLOCK, .REJECTED, .FAILED, .HOLD_INVALID_PCCC, .HOLD_OUT_OF_STOCK, .HOLD_NEGATIVE_MARGIN, .HOLD_APPROVAL_REQUIRED { background: rgba(239, 68, 68, 0.2); color: #f87171; }
     .detail-box {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -200,13 +200,49 @@
         </div>
       </div>
     </section>
+
+    <section class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+        <div>
+          <h2 style="margin:0;font-size:16px;">주문 · 중국 자동발주 · 통관 · 국내택배 연계</h2>
+          <span style="color:var(--muted);font-size:12px;">네이버/쿠팡 주문 수집 → 개인통관고유부호 검증 → 중국 자동 구매 → 배대지·세관 통관 → 국내 택배 송장 등록</span>
+        </div>
+      </div>
+      <div class="form-row" style="margin-bottom:14px;">
+        <select id="order-market">
+          <option value="NAVER">네이버 스마트스토어</option>
+          <option value="COUPANG">쿠팡 윙</option>
+        </select>
+        <input id="order-buyer" type="text" value="김동글" style="width:120px;" placeholder="수취인명" />
+        <input id="order-pccc" type="text" value="P123456789012" style="width:155px;" placeholder="개인통관고유부호" />
+        <input id="order-qty" type="number" min="1" max="20" value="1" style="width:75px;" title="수량" />
+        <button class="btn-ghost" onclick="collectOrder(false)">주문 수집</button>
+        <button class="btn-primary" onclick="collectOrder(true)">주문 수집 + 즉시 자동발주·배송</button>
+      </div>
+      <div id="order-status" class="status-banner" style="margin-bottom:12px;"></div>
+      <table>
+        <thead>
+          <tr>
+            <th>주문번호 / 마켓</th>
+            <th>상품 / 옵션</th>
+            <th>수취인 / 통관부호</th>
+            <th>진행 단계</th>
+            <th>중국발주 · 배대지 · 국내송장</th>
+            <th>작업</th>
+          </tr>
+        </thead>
+        <tbody id="order-rows"></tbody>
+      </table>
+      <pre id="order-timeline" style="display:none;margin-top:14px;height:240px;"></pre>
+    </section>
   </main>
 
   <script>
     async function refreshAll() {
-      const [summaryRes, productsRes] = await Promise.all([
+      const [summaryRes, productsRes, ordersRes] = await Promise.all([
         fetch('/api/dashboard/summary'),
-        fetch('/api/products')
+        fetch('/api/products'),
+        fetch('/api/orders')
       ]);
       const summary = await summaryRes.json();
       document.getElementById('kpi-pending').textContent = summary.pending_review;
@@ -235,6 +271,35 @@
           </td>
         `;
         tbody.appendChild(tr);
+      }
+
+      const orders = await ordersRes.json();
+      window._ordersById = {};
+      const orderBody = document.getElementById('order-rows');
+      orderBody.innerHTML = '';
+      for (const o of orders) {
+        window._ordersById[o.order_id] = o;
+        const cnInfo = o.china_purchase ? `${o.china_purchase.china_order_id} (${o.china_purchase.paid_cny} CNY)` : '-';
+        const fwdInfo = o.forwarder ? o.forwarder.forwarder_order_id : '-';
+        const domInfo = o.domestic_dispatch ? `${o.domestic_dispatch.courier_name} ${o.domestic_dispatch.tracking_number}` : '-';
+        const holdNote = o.hold_reason ? `<br><small style="color:#f87171">${o.hold_reason}</small>` : '';
+        const fixBtn = o.fulfillment_status === 'HOLD_INVALID_PCCC'
+          ? `<button class="btn-ghost" onclick='fixOrderPccc(${JSON.stringify(o.order_id)})'>통관부호 수정</button>`
+          : '';
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td><strong>${o.order_id}</strong><br><small style="color:#94a3b8">${o.marketplace}</small></td>
+          <td>${o.option_name || '단품'} x ${o.quantity}<br><small style="color:#94a3b8">${o.paid_amount_krw.toLocaleString()}원</small></td>
+          <td>${o.buyer_name}<br><small style="color:#94a3b8">${o.pccc || '-'}</small></td>
+          <td><span class="badge ${o.fulfillment_status}">${o.fulfillment_status}</span>${holdNote}</td>
+          <td><small>CN: ${cnInfo}<br>배대지: ${fwdInfo}<br>국내: ${domInfo}</small></td>
+          <td>
+            <button class="btn-primary" onclick='fulfillOrder(${JSON.stringify(o.order_id)})'>자동발주·배송</button>
+            ${fixBtn}
+            <button class="btn-ghost" onclick='showOrderTimeline(${JSON.stringify(o.order_id)})'>로그</button>
+          </td>
+        `;
+        orderBody.appendChild(tr);
       }
     }
 
@@ -357,6 +422,78 @@
         alert('마켓 등록 완료 (Dry-Run/API): ' + data.listings.map(l => `${l.marketplace}:${l.status}`).join(', '));
       }
       await refreshAll();
+    }
+
+    function showOrderStatus(msg) {
+      const el = document.getElementById('order-status');
+      el.textContent = msg;
+      el.style.display = 'block';
+    }
+
+    async function collectOrder(autoFulfill) {
+      const marketplace = document.getElementById('order-market').value;
+      const buyer_name = document.getElementById('order-buyer').value.trim() || '김동글';
+      const pccc = document.getElementById('order-pccc').value.trim();
+      const quantity = parseInt(document.getElementById('order-qty').value || '1', 10);
+
+      const res = await fetch('/api/orders/collect', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({marketplace, buyer_name, pccc, quantity, auto_fulfill: autoFulfill})
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.detail || '주문 수집 실패');
+        return;
+      }
+      const ord = data.orders[0];
+      showOrderStatus(`[주문 수집] ${ord.order_id} (${ord.fulfillment_status})`);
+      await refreshAll();
+    }
+
+    async function fulfillOrder(orderId) {
+      const res = await fetch(`/api/orders/${orderId}/fulfill`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({})
+      });
+      const ord = await res.json();
+      if (!res.ok) {
+        alert(ord.detail || '자동발주 실패');
+        return;
+      }
+      showOrderStatus(`[처리 결과] ${ord.order_id} → ${ord.fulfillment_status}${ord.tracking_number ? ' (송장: ' + ord.tracking_number + ')' : ''}`);
+      await refreshAll();
+    }
+
+    async function fixOrderPccc(orderId) {
+      const nextPccc = prompt('올바른 개인통관고유부호(예: P123456789012)를 입력하세요:', 'P123456789012');
+      if (!nextPccc) return;
+      const res = await fetch(`/api/orders/${orderId}/pccc`, {
+        method: 'PATCH',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({pccc: nextPccc, retry_fulfill: true})
+      });
+      const ord = await res.json();
+      showOrderStatus(`[통관부호 수정 및 재처리] ${ord.order_id} → ${ord.fulfillment_status}`);
+      await refreshAll();
+    }
+
+    function showOrderTimeline(orderId) {
+      const orderObj = (window._ordersById || {})[orderId];
+      if (!orderObj) return;
+      const box = document.getElementById('order-timeline');
+      box.style.display = 'block';
+      box.textContent = JSON.stringify({
+        order_id: orderObj.order_id,
+        fulfillment_status: orderObj.fulfillment_status,
+        china_purchase: orderObj.china_purchase,
+        forwarder: orderObj.forwarder,
+        customs: orderObj.customs,
+        domestic_dispatch: orderObj.domestic_dispatch,
+        events: orderObj.events
+      }, null, 2);
+      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
     refreshAll();

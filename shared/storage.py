@@ -258,6 +258,7 @@ class ProductRepository:
 
     def save_order(self, order: OrderRecord) -> None:
         """Insert or update a normalized marketplace order."""
+        order.updated_at = utc_now()
         with self._connect() as conn:
             conn.execute(
                 """
@@ -273,6 +274,29 @@ class ProductRepository:
                     order.created_at.isoformat(),
                 ),
             )
+
+    def get_order(self, order_id: str) -> OrderRecord | None:
+        """Retrieve a single order by ID."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM orders WHERE order_id = ?",
+                (order_id,),
+            ).fetchone()
+        return OrderRecord.model_validate_json(row["payload_json"]) if row else None
+
+    def find_listing_by_marketplace_product_id(
+        self,
+        marketplace: str,
+        marketplace_product_id: str,
+    ) -> MarketplacePublishResult | None:
+        """Find a synced listing matching marketplace and external product ID."""
+        for item in self.list_listings():
+            if (
+                item.marketplace.value == marketplace
+                and item.marketplace_product_id == marketplace_product_id
+            ):
+                return item
+        return None
 
     def list_orders(self) -> list[OrderRecord]:
         """List all persisted orders."""

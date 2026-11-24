@@ -264,16 +264,102 @@ class PCCCValidationResult(BaseModel):
     message: str
 
 
+class FulfillmentStage(str, Enum):
+    """End-to-end order-to-delivery state machine stages."""
+
+    NEW = "NEW"
+    PCCC_VERIFIED = "PCCC_VERIFIED"
+    CHINA_PURCHASED = "CHINA_PURCHASED"
+    FORWARDER_SUBMITTED = "FORWARDER_SUBMITTED"
+    CUSTOMS_CLEARED = "CUSTOMS_CLEARED"
+    DOMESTIC_DISPATCHED = "DOMESTIC_DISPATCHED"
+    HOLD_INVALID_PCCC = "HOLD_INVALID_PCCC"
+    HOLD_OUT_OF_STOCK = "HOLD_OUT_OF_STOCK"
+    HOLD_NEGATIVE_MARGIN = "HOLD_NEGATIVE_MARGIN"
+    HOLD_APPROVAL_REQUIRED = "HOLD_APPROVAL_REQUIRED"
+    FAILED = "FAILED"
+
+
+class FulfillmentEvent(BaseModel):
+    """Timestamped audit event along the fulfillment pipeline."""
+
+    stage: str
+    message: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+    occurred_at: datetime = Field(default_factory=utc_now)
+
+
+class ChinaPurchaseRecord(BaseModel):
+    """Automated supplier purchase record on 1688/Taobao/AliExpress."""
+
+    platform: ChinaPlatform
+    source_url: str
+    source_item_id: str
+    sku_id: str = ""
+    china_order_id: str
+    paid_cny: float
+    cn_courier: str = ""
+    cn_tracking_number: str = ""
+    warehouse_address: str = ""
+    dry_run: bool = True
+    purchased_at: datetime = Field(default_factory=utc_now)
+
+
+class ForwarderShipmentRecord(BaseModel):
+    """Freight forwarder (배대지) inbound/outbound dispatch record."""
+
+    forwarder_name: str = "DDONGLE-CN-WAREHOUSE"
+    forwarder_order_id: str
+    cn_tracking_number: str
+    hs_code: str = "392490"
+    declared_usd: float
+    status: str = "REGISTERED"
+    submitted_at: datetime = Field(default_factory=utc_now)
+
+
+class CustomsClearanceRecord(BaseModel):
+    """Korean Customs (Unipass) clearance status."""
+
+    bl_number: str
+    pccc: str
+    clearance_status: str = "IN_PROGRESS"  # IN_PROGRESS | CLEARED | INSPECTION_HOLD
+    customs_office: str = "인천공항세관"
+    cleared_at: datetime | None = None
+
+
+class DomesticDispatchRecord(BaseModel):
+    """Domestic Korean courier handover and marketplace invoice sync."""
+
+    courier_code: str  # CJ | HANJIN | LOTTE | EPOST
+    courier_name: str
+    tracking_number: str
+    marketplace_notified: bool = False
+    dispatched_at: datetime = Field(default_factory=utc_now)
+
+
 class OrderRecord(BaseModel):
-    """Normalized order collected from a Korean marketplace."""
+    """Normalized order collected from a Korean marketplace and tracked to delivery."""
 
     order_id: str
     marketplace: MarketplaceType
     marketplace_product_id: str
+    product_id: str = ""
+    sku_id: str = ""
+    option_name: str = ""
     buyer_name: str
+    recipient_phone: str = "010-0000-0000"
+    shipping_address: str = "서울특별시 강남구 테헤란로 123"
+    zip_code: str = "06234"
     pccc: str = ""
-    quantity: int = 1
+    quantity: int = Field(default=1, ge=1)
     paid_amount_krw: int = 0
-    fulfillment_status: str = "NEW"
+    fulfillment_status: str = FulfillmentStage.NEW.value
+    hold_reason: str = ""
     tracking_number: str = ""
+    china_purchase: ChinaPurchaseRecord | None = None
+    forwarder: ForwarderShipmentRecord | None = None
+    customs: CustomsClearanceRecord | None = None
+    domestic_dispatch: DomesticDispatchRecord | None = None
+    events: list[FulfillmentEvent] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
