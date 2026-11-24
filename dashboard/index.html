@@ -48,7 +48,10 @@
     }
     .kpi-label { color: var(--muted); font-size: 13px; }
     .kpi-val { font-size: 28px; font-weight: 700; margin-top: 4px; }
-    .form-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .form-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field.grow { flex: 1; min-width: 260px; }
+    .field label { color: var(--muted); font-size: 12px; font-weight: 600; }
     input, select {
       background: var(--bg);
       color: var(--text);
@@ -57,7 +60,7 @@
       padding: 10px 12px;
       font-size: 14px;
     }
-    input[type="url"] { flex: 1; min-width: 280px; }
+    input[type="url"] { width: 100%; min-width: 280px; }
     button {
       border: none;
       border-radius: 8px;
@@ -135,30 +138,57 @@
       </div>
 
       <div id="panel-manual" class="form-row">
-        <input id="source-url" type="url" value="https://detail.1688.com/offer/741239851201.html" placeholder="1688 / 타오바오 / 알리익스프레스 URL 입력" />
-        <select id="biz-model">
-          <option value="buying_agency">해외구매대행</option>
-          <option value="bulk_import">사입 판매</option>
-        </select>
-        <input id="margin-rate" type="number" step="0.05" min="0.05" max="0.7" value="0.30" style="width:95px" title="목표 마진율" />
+        <div class="field grow">
+          <label for="source-url">중국 소싱 상품 URL</label>
+          <input id="source-url" type="url" value="https://detail.1688.com/offer/741239851201.html" placeholder="1688 / 타오바오 / 알리익스프레스 URL 입력" />
+        </div>
+        <div class="field">
+          <label for="biz-model">판매 방식</label>
+          <select id="biz-model">
+            <option value="buying_agency">해외구매대행</option>
+            <option value="bulk_import">사입 판매</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="margin-rate">목표 마진율 (0.30=30%)</label>
+          <input id="margin-rate" type="number" step="0.05" min="0.05" max="0.7" value="0.30" style="width:140px" />
+        </div>
         <button class="btn-primary" onclick="runPipeline()">수집·가공 실행</button>
       </div>
 
       <div id="panel-auto" class="form-row" style="display:none;">
-        <input id="auto-keywords" type="text" style="flex:1;min-width:260px;" placeholder="키워드 쉼표 구분 (비워두면 국내 트렌드 자동 선택)" />
-        <select id="auto-platform" title="대상 중국 플랫폼">
-          <option value="">전체 중국 플랫폼</option>
-          <option value="1688">1688</option>
-          <option value="taobao">타오바오</option>
-          <option value="aliexpress">알리익스프레스</option>
-        </select>
-        <select id="auto-biz-model">
-          <option value="buying_agency">해외구매대행</option>
-          <option value="bulk_import">사입 판매</option>
-        </select>
-        <input id="auto-margin-rate" type="number" step="0.05" min="0.05" max="0.7" value="0.30" style="width:85px" title="목표 마진율" />
-        <input id="auto-max-items" type="number" min="1" max="10" value="3" style="width:75px" title="최대 수집 개수" />
-        <input id="auto-min-score" type="number" min="0" max="100" value="70" style="width:85px" title="최소 판매자 점수" />
+        <div class="field grow">
+          <label for="auto-keywords">검색 키워드 (비워두면 국내 트렌드 자동 추천)</label>
+          <input id="auto-keywords" type="text" placeholder="예: 주방수납선반, 데스크오거나이저, 캠핑랜턴" />
+        </div>
+        <div class="field">
+          <label for="auto-platform">중국 플랫폼</label>
+          <select id="auto-platform">
+            <option value="">전체 중국 플랫폼</option>
+            <option value="1688">1688</option>
+            <option value="taobao">타오바오</option>
+            <option value="aliexpress">알리익스프레스</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="auto-biz-model">판매 방식</label>
+          <select id="auto-biz-model">
+            <option value="buying_agency">해외구매대행</option>
+            <option value="bulk_import">사입 판매</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="auto-margin-rate">목표 마진율 (0.30=30%)</label>
+          <input id="auto-margin-rate" type="number" step="0.05" min="0.05" max="0.7" value="0.30" style="width:135px" />
+        </div>
+        <div class="field">
+          <label for="auto-max-items">최대 수집 건수</label>
+          <input id="auto-max-items" type="number" min="1" max="10" value="3" style="width:95px" />
+        </div>
+        <div class="field">
+          <label for="auto-min-score">최소 판매자 점수 (0~100)</label>
+          <input id="auto-min-score" type="number" min="0" max="100" value="70" style="width:140px" />
+        </div>
         <button class="btn-primary" onclick="runAutoSource()">자동 소싱 실행</button>
       </div>
 
@@ -209,13 +239,25 @@
         </div>
       </div>
       <div class="form-row" style="margin-bottom:14px;">
-        <select id="order-market">
-          <option value="NAVER">네이버 스마트스토어</option>
-          <option value="COUPANG">쿠팡 윙</option>
-        </select>
-        <input id="order-buyer" type="text" value="김동글" style="width:120px;" placeholder="수취인명" />
-        <input id="order-pccc" type="text" value="P123456789012" style="width:155px;" placeholder="개인통관고유부호" />
-        <input id="order-qty" type="number" min="1" max="20" value="1" style="width:75px;" title="수량" />
+        <div class="field">
+          <label for="order-market">오픈마켓</label>
+          <select id="order-market">
+            <option value="NAVER">네이버 스마트스토어</option>
+            <option value="COUPANG">쿠팡 윙</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="order-buyer">수취인명</label>
+          <input id="order-buyer" type="text" value="김동글" style="width:120px;" placeholder="수취인명" />
+        </div>
+        <div class="field">
+          <label for="order-pccc">개인통관고유부호</label>
+          <input id="order-pccc" type="text" value="P123456789012" style="width:165px;" placeholder="개인통관고유부호" />
+        </div>
+        <div class="field">
+          <label for="order-qty">주문 수량</label>
+          <input id="order-qty" type="number" min="1" max="20" value="1" style="width:80px;" />
+        </div>
         <button class="btn-ghost" onclick="collectOrder(false)">주문 수집</button>
         <button class="btn-primary" onclick="collectOrder(true)">주문 수집 + 즉시 자동발주·배송</button>
       </div>
