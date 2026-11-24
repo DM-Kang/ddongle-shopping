@@ -1,0 +1,8 @@
+[project]
+name = "ddongle-shopping"
+version = "0.1.0"
+description = "China-to-Korea e-commerce sourcing, compliance filtering, AI localization, and marketplace listing automation."
+requires-python = ">=3.11"
+
+[tool.unittest]
+start-directory = "tests"

@@ -6,6 +6,7 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+secrets/
 tokens.json
 *.pem
 *.key
@@ -32,6 +33,8 @@ data/
 downloads/
 assets/generated/
 *.sqlite
+*.sqlite3
 *.db
 logs/
 *.log
+*.json.tmp

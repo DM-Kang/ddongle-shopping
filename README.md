@@ -15,10 +15,17 @@
 
 ```text
 ddongle-shopping/
+├── Dockerfile                  # Python 3.12-slim 비루트(UID 10001) + 한글 폰트 기반 앱 이미지
+├── compose.yaml                # ddongle-app + postgres(pgvector) + redis (+ worker 프로파일)
+├── pyproject.toml              # 패키지 및 테스트 메타데이터
+├── requirements.txt            # Python 런타임 의존성
+├── setup.sh / run.sh           # 로컬 개발환경(.venv, .env, secrets/) 초기화 및 실행 스크립트
+├── .env.example                # 환경변수 템플릿
 ├── docs/
 │   ├── ARCHITECTURE.md         # 전체 시스템 아키텍처, 모듈 설계, 데이터 모델, 구현 로드맵
 │   └── MARKET_COMPLIANCE.md    # KC인증, 지재권, 관세/통관 및 마켓별 등록 정책 체크리스트
 ├── services/
+│   ├── api/                    # FastAPI 웹/API 엔트리포인트 및 /healthz (구현 예정)
 │   ├── sourcing/               # 국내 트렌드 수집 & 중국 플랫폼(1688/타오바오 등) 크롤링/API
 │   ├── compliance/             # 금지어, 상표권(KIPRIS), KC인증/위해상품 자동 필터링
 │   ├── localization/           # LLM 번역·SEO, 이미지 OCR/인페인팅, 상세페이지 템플릿 생성
@@ -27,8 +34,22 @@ ddongle-shopping/
 │   └── sync/                   # 원본 품절/가격 변동 감지 및 주문/송장 자동화 (Phase 2)
 ├── shared/                     # 표준 상품 스키마(Canonical Model), 공통 설정 및 유틸리티
 ├── dashboard/                  # 소싱 후보 검수·승인 및 운영 모니터링 웹 UI
-└── infra/                      # Docker Compose, DB/Redis/Object Storage 구성
+└── infra/                      # 추가 인프라/마이그레이션/배포 스크립트
 ```
+
+## Docker 컨테이너 구성 (실행 준비)
+
+1. 환경 변수 및 시크릿 디렉토리 준비:
+   ```sh
+   cp .env.example .env
+   mkdir -p secrets
+   ```
+2. 컨테이너 빌드 및 실행 (코드 구현 이후):
+   ```sh
+   docker compose up -d --build
+   # 비동기 워커(Celery)까지 함께 실행할 경우:
+   docker compose --profile worker up -d --build
+   ```
 
 ## 문서 바로가기
 - [시스템 아키텍처 설계서](docs/ARCHITECTURE.md)

@@ -119,11 +119,30 @@ flowchart LR
 
 ---
 
-## 5. 단계별 구현 로드맵 (Phased Roadmap)
+## 5. 컨테이너 및 런타임 아키텍처 (Docker Setup)
+
+`SFC-Studio`의 로컬 퍼스트·보안 강화 컨테이너 구성을 기반으로 다음과 같이 구성합니다.
+
+- **단일 베이스 이미지 (`Dockerfile`)**: `python:3.12-slim-bookworm` 기반, 상세페이지/이미지 번역 렌더링용 한글 폰트(`fonts-noto-cjk`, `Pretendard`) 내장, 비루트 사용자(`ddongle`, UID `10001`) 실행.
+- **컨테이너 보안 하드닝 (`compose.yaml`)**:
+  - 루프백 전용 바인딩 (`127.0.0.1:8000:8000`)으로 외부 네트워크 노출 차단
+  - `read_only: true` 루트 파일시스템 + `/tmp` 전용 `tmpfs` 마운트
+  - `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]` 적용
+  - 영구 데이터는 `ddongle-data:/data` 볼륨, 인증 키/토큰은 `./secrets:/run/secrets:ro` 읽기 전용 마운트로 분리
+  - 호스트 로컬 LLM(Ollama) 연동이 필요한 경우를 대비해 `host.docker.internal:host-gateway` 매핑 포함
+- **멀티 서비스 구성**:
+  - `ddongle-app`: FastAPI API/검수 백엔드 (`services.api.main:app`, `/healthz` 헬스체크)
+  - `ddongle-worker` (`--profile worker`): Celery 비동기 워커 (`services.sync.worker`, 대량 수집·이미지 번역·마켓 동기화)
+  - `postgres` (`pgvector/pgvector:pg16`): 정형 상품/주문 데이터 + 카테고리 임베딩 검색
+  - `redis` (`redis:7-alpine`): 작업 큐 브로커 및 마켓 API Rate-Limit 상태 캐시
+
+---
+
+## 6. 단계별 구현 로드맵 (Phased Roadmap)
 
 - **Phase 1 (MVP: 단일 파이프라인 검증)**
-  - 수동 입력(중국 상품 URL 또는 1688 API) → 원가/마진 계산 → LLM 번역 + 기본 상세페이지 조립 → **네이버 스마트스토어** 1개 마켓 API 등록 (검수 CLI 또는 간단한 웹 폼).
+  - `services/api` 헬스체크 및 기본 파이프라인 구축 → 수동 입력(중국 상품 URL 또는 1688 API) → 원가/마진 계산 → LLM 번역 + 기본 상세페이지 조립 → **네이버 스마트스토어** 1개 마켓 API 등록 (검수 CLI 또는 간단한 웹 폼).
 - **Phase 2 (품질 고도화 & 멀티 마켓)**
   - 이미지 내 중국어 OCR 번역/인페인팅 자동화 + 컴플라이언스 필터(금지어/KIPRIS/KC룰) 도입 + **쿠팡 윙 API** 어댑터 추가 + 검수 대시보드 구축.
 - **Phase 3 (대량 소싱 & 사후 자동화)**
-  - 국내 키워드/트렌드 기반 자동 소싱 발굴(이미지 역검색) + 원본 품절/가격 동기화 워커 + 주문 수집/통관부호 검증/배대지 연동 자동화.
+  - 국내 키워드/트렌드 기반 자동 소싱 발굴(이미지 역검색) + 원본 품절/가격 동기화 워커(`ddongle-worker`) + 주문 수집/통관부호 검증/배대지 연동 자동화.
