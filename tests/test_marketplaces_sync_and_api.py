@@ -1,10 +1,14 @@
 """Tests for marketplace adapters, sync/PCCC validation, and FastAPI review workflow."""
 
+from io import BytesIO
 from pathlib import Path
+import base64
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from services.api.main import create_app
 from services.marketplaces.coupang import CoupangWingAdapter
@@ -284,6 +288,156 @@ class MarketplacesSyncAndApiTests(unittest.TestCase):
             coupang_res["payload"]["orderSheetInvoiceApplyDtos"][0]["deliveryCompanyCode"],
             "HANJIN",
         )
+
+    def test_detail_page_regeneration_asset_endpoint_and_naver_multi_image_upload(self) -> None:
+        proc = self.client.post(
+            "/api/pipeline/process",
+            json={"source_url": "https://detail.1688.com/offer/741239851201.html"},
+        )
+        self.assertEqual(proc.status_code, 200)
+        product = proc.json()
+        pid = product["product_id"]
+        first_asset = Path(product["localization"]["detail_section_images"][0]).name
+
+        asset_resp = self.client.get(f"/api/products/{pid}/assets/{first_asset}")
+        self.assertEqual(asset_resp.status_code, 200)
+        self.assertTrue(asset_resp.headers["content-type"].startswith("image/"))
+
+        bad_asset = self.client.get(f"/api/products/{pid}/assets/..%2Fddongle.db")
+        self.assertIn(bad_asset.status_code, (400, 404))
+
+        regen = self.client.post(
+            f"/api/products/{pid}/detail-page/regenerate",
+            json={"theme": "clean_tech", "copy_overrides": {"headline": "맞춤형 주방 정리 선반"}},
+        )
+        self.assertEqual(regen.status_code, 200)
+        regen_body = regen.json()
+        self.assertEqual(regen_body["localization"]["detail_theme"], "clean_tech")
+        self.assertEqual(regen_body["localization"]["detail_copy"]["headline"], "맞춤형 주방 정리 선반")
+
+        # Approve and verify live Naver publish uploads thumbnail + all 5 section images.
+        self.client.post(f"/api/products/{pid}/review", json={"decision": "APPROVED"})
+        self.repo.upsert_platform_connection(
+            platform="NAVER",
+            auth_mode="client_credentials_bcrypt",
+            status="CONNECTED",
+            credentials={"client_id": "test_cid", "client_secret": "$2a$04$abcdefghijklmnopqrstuu"},
+            live_enabled=True,
+        )
+        self.repo.upsert_seller_token(
+            seller_id="default",
+            marketplace="NAVER",
+            access_token="live_token_mock",
+            refresh_token="",
+            expires_at="2099-01-01T00:00:00+00:00",
+        )
+        self.settings.dry_run = False
+        adapter = NaverSmartStoreAdapter(settings=self.settings, repo=self.repo)
+        canonical = self.repo.get_product(pid)
+        self.assertIsNotNone(canonical)
+
+        class _FakeResp:
+            def __init__(self, payload: dict) -> None:
+                self._payload = payload
+                self.is_success = True
+                self.status_code = 200
+                self.text = ""
+
+            def json(self) -> dict:
+                return self._payload
+
+        upload_calls: list[str] = []
+
+        def _fake_post(url: str, **kwargs):
+            if "product-images/upload" in url:
+                idx = len(upload_calls) + 1
+                cdn = f"https://shop-phinf.pstatic.net/20261124_test/img_{idx}.jpg"
+                upload_calls.append(cdn)
+                return _FakeResp({"images": [{"url": cdn}]})
+            if "external/v2/products" in url:
+                return _FakeResp({"originProductNo": 111, "smartstoreChannelProductNo": 222})
+            raise AssertionError(f"Unexpected POST url: {url}")
+
+        def _fake_get(url: str, **kwargs):
+            if "addressbooks-for-page" in url:
+                return _FakeResp(
+                    {"addressBooks": [{"addressBookNo": 999, "addressType": "RELEASE", "phoneNumber1": "010-1234-5678"}]}
+                )
+            if "channel-products/222" in url:
+                return _FakeResp({"originProductNo": 111, "smartstoreChannelProductNo": 222})
+            raise AssertionError(f"Unexpected GET url: {url}")
+
+        put_urls: list[str] = []
+
+        def _fake_put(url: str, **kwargs):
+            put_urls.append(url)
+            return _FakeResp({"originProductNo": 111, "smartstoreChannelProductNo": 222})
+
+        with patch("services.marketplaces.naver.httpx.post", side_effect=_fake_post), patch(
+            "services.marketplaces.naver.httpx.get", side_effect=_fake_get
+        ), patch("services.marketplaces.naver.httpx.put", side_effect=_fake_put):
+            res = adapter.publish(canonical, hidden_test=True)
+            self.assertFalse(res.dry_run)
+            self.assertEqual(res.action, "CREATE")
+            self.assertEqual(res.origin_product_id, "111")
+            self.assertEqual(res.marketplace_product_id, "222")
+            self.assertEqual(len(upload_calls), 6)
+            self.repo.save_listing(res)
+
+            # Second publish for the same product must PUT-update originProductNo=111 instead of creating duplicate.
+            res_update = adapter.publish(canonical, hidden_test=True)
+            self.assertEqual(res_update.action, "UPDATE")
+            self.assertEqual(res_update.origin_product_id, "111")
+            self.assertEqual(res_update.marketplace_product_id, "222")
+            self.assertEqual(len(put_urls), 1)
+            self.assertTrue(put_urls[0].endswith("/origin-products/111"))
+
+        detail_html = res.payload["originProduct"]["detailContent"]
+        for cdn in upload_calls[1:6]:
+            self.assertIn(cdn, detail_html)
+        update_html = res_update.payload["originProduct"]["detailContent"]
+        for cdn in upload_calls[7:12]:
+            self.assertIn(cdn, update_html)
+
+        # Manual URL re-submission reuses existing product_id instead of duplicating, and DELETE removes it.
+        re_proc = self.client.post(
+            "/api/pipeline/process",
+            json={"source_url": "https://detail.1688.com/offer/741239851201.html"},
+        )
+        self.assertEqual(re_proc.status_code, 200)
+        self.assertEqual(re_proc.json()["product_id"], pid)
+        self.assertEqual(len(self.client.get("/api/products").json()), 1)
+
+        # Upload real custom product image (RGBA PNG) and verify thumbnail + 860px detail sections rebuild from it.
+        buf = BytesIO()
+        Image.new("RGBA", (400, 300), color=(24, 118, 210, 255)).save(buf, format="PNG")
+        b64_png = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+        img_apply = self.client.post(
+            f"/api/products/{pid}/images",
+            json={
+                "uploaded_images": [{"filename": "real_product.png", "data_base64": b64_png}],
+                "clean_ocr": False,
+                "theme": "warm_living",
+            },
+        )
+        self.assertEqual(img_apply.status_code, 200)
+        applied_loc = img_apply.json()["localization"]
+        self.assertEqual(len(applied_loc["detail_section_images"]), 5)
+        studio1 = self.client.get(f"/api/products/{pid}/assets/studio_visual_1.jpg")
+        self.assertEqual(studio1.status_code, 200)
+        with Image.open(BytesIO(studio1.content)) as im:
+            self.assertEqual(im.size[0], 860)
+            r, g, b = im.getpixel((430, 300))
+            self.assertLess(r, 60)
+            self.assertGreater(b, 170)
+
+        bad_img = self.client.post(f"/api/products/{pid}/images", json={})
+        self.assertEqual(bad_img.status_code, 400)
+
+        del_resp = self.client.delete(f"/api/products/{pid}")
+        self.assertEqual(del_resp.status_code, 200)
+        self.assertTrue(del_resp.json()["deleted"])
+        self.assertEqual(self.client.get(f"/api/products/{pid}").status_code, 404)
 
 
 if __name__ == "__main__":

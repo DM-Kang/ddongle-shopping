@@ -35,6 +35,8 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
     COMMERCE_IMAGES_UPLOAD_URL = "https://api.commerce.naver.com/external/v1/product-images/upload"
     COMMERCE_ADDRESSBOOKS_URL = "https://api.commerce.naver.com/external/v1/seller/addressbooks-for-page"
     COMMERCE_PRODUCTS_URL = "https://api.commerce.naver.com/external/v2/products"
+    COMMERCE_ORIGIN_PRODUCT_URL = "https://api.commerce.naver.com/external/v2/products/origin-products"
+    COMMERCE_CHANNEL_PRODUCT_URL = "https://api.commerce.naver.com/external/v2/products/channel-products"
     COMMERCE_DISPATCH_URL = (
         "https://api.commerce.naver.com/external/v1/pay-order/seller/product-orders/dispatch"
     )
@@ -273,16 +275,22 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
         }
 
     def upload_image(self, image_path: str | Path, access_token: str) -> str:
-        """Upload a local image file to Naver Commerce CDN and return its HTTPS URL."""
+        """Upload a local image/GIF file to Naver Commerce CDN and return its HTTPS URL."""
         path = Path(image_path)
         if not path.exists():
             raise ValueError(f"업로드할 이미지 파일이 없습니다: {image_path}")
-        mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+        ext = path.suffix.lower()
+        mime_map = {
+            ".png": "image/png",
+            ".gif": "image/gif",
+            ".webp": "image/webp",
+        }
+        mime = mime_map.get(ext, "image/jpeg")
         resp = httpx.post(
             self.COMMERCE_IMAGES_UPLOAD_URL,
             files={"imageFiles": (path.name, path.read_bytes(), mime)},
             headers={"Authorization": f"Bearer {access_token}"},
-            timeout=20.0,
+            timeout=25.0,
         )
         if not resp.is_success:
             raise ValueError(f"네이버 이미지 업로드 실패 ({resp.status_code}): {resp.text[:300]}")
@@ -290,6 +298,35 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
         if not images or not images[0].get("url"):
             raise ValueError(f"네이버 이미지 업로드 응답에 URL이 없습니다: {resp.text[:300]}")
         return str(images[0]["url"])
+
+    def upload_detail_section_images(
+        self,
+        product: CanonicalProduct,
+        access_token: str,
+    ) -> str | None:
+        """Upload generated 860px detail-page JPG/GIF slices to Naver CDN and assemble detailContent."""
+        section_paths = product.localization.detail_section_images or []
+        if not section_paths:
+            return None
+
+        cdn_urls: list[str] = []
+        for raw_path in section_paths:
+            if raw_path.startswith("http://") or raw_path.startswith("https://"):
+                cdn_urls.append(raw_path)
+            else:
+                local = Path(raw_path)
+                if local.exists():
+                    cdn_urls.append(self.upload_image(local, access_token))
+
+        if not cdn_urls:
+            return None
+
+        return ImageLocalizationPipeline.build_stacked_image_html(
+            image_sources=cdn_urls,
+            title=product.localization.naver_title or "상품 상세페이지",
+            business_model=product.business_model,
+            compliance=product.compliance,
+        )
 
     def fetch_address_book(self, access_token: str) -> dict[str, Any]:
         """Fetch seller release and refund/exchange address IDs from Naver SmartStore."""
@@ -321,6 +358,7 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
         return_address_id: int | None = None,
         as_phone: str | None = None,
         hidden_test: bool = False,
+        detail_content_override: str | None = None,
     ) -> dict[str, Any]:
         """Build Naver Commerce API v2 originProduct + smartstoreChannelProduct payload."""
         legacy_dummy_ids = {"50004623", "50004411", "50003782", "50004111"}
@@ -403,7 +441,7 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
                 "saleType": "NEW",
                 "leafCategoryId": str(cat["category_id"]),
                 "name": product_name,
-                "detailContent": product.localization.detail_page_html or "<p>상세페이지 참조</p>",
+                "detailContent": detail_content_override or product.localization.detail_page_html or "<p>상세페이지 참조</p>",
                 "images": {
                     "representativeImage": {
                         "url": rep_image_url or product.localization.thumbnail_path,
@@ -428,21 +466,77 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
             },
         }
 
+    def _find_existing_synced_listing(
+        self,
+        product_id: str,
+        dry_run: bool,
+    ) -> MarketplacePublishResult | None:
+        if not self.repo:
+            return None
+        for item in self.repo.list_listings(product_id):
+            if (
+                item.marketplace == self.marketplace
+                and item.status == ListingStatus.SYNCED
+                and item.dry_run == dry_run
+                and (item.origin_product_id or item.marketplace_product_id)
+            ):
+                return item
+        return None
+
+    def _resolve_origin_product_no(
+        self,
+        listing: MarketplacePublishResult,
+        access_token: str,
+    ) -> str | None:
+        if listing.origin_product_id and listing.origin_product_id.isdigit():
+            return listing.origin_product_id
+        channel_no = (listing.marketplace_product_id or "").strip()
+        if not channel_no.isdigit():
+            return None
+        try:
+            resp = httpx.get(
+                f"{self.COMMERCE_CHANNEL_PRODUCT_URL}/{channel_no}",
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=10.0,
+            )
+            if not resp.is_success:
+                return None
+            data = resp.json()
+            origin_no = data.get("originProductNo") or (data.get("originProduct") or {}).get("originProductNo")
+            return str(origin_no) if origin_no else None
+        except Exception:
+            return None
+
     def publish(
         self,
         product: CanonicalProduct,
         hidden_test: bool = False,
     ) -> MarketplacePublishResult:
-        """Publish an approved product to Naver SmartStore (supports hidden SUSPENSION test)."""
+        """Publish a new Naver SmartStore product or update the existing listing via PUT."""
         self.validate_publishable(product)
 
         if not self._is_platform_live_ready():
             payload = self.build_payload(product, hidden_test=hidden_test)
             cat_id = payload["originProduct"]["leafCategoryId"]
+            existing_dry = self._find_existing_synced_listing(product.product_id, dry_run=True)
+            if existing_dry:
+                return MarketplacePublishResult(
+                    product_id=product.product_id,
+                    marketplace=self.marketplace,
+                    marketplace_product_id=existing_dry.marketplace_product_id,
+                    origin_product_id=existing_dry.origin_product_id or f"NV_ORIG_{product.candidate.source_item_id[-8:]}",
+                    action="UPDATE",
+                    category_id=str(cat_id),
+                    status=ListingStatus.SYNCED,
+                    dry_run=True,
+                    payload=payload,
+                )
             return MarketplacePublishResult(
                 product_id=product.product_id,
                 marketplace=self.marketplace,
                 marketplace_product_id=f"NV_{product.candidate.source_item_id[-8:]}",
+                origin_product_id=f"NV_ORIG_{product.candidate.source_item_id[-8:]}",
+                action="CREATE",
                 category_id=str(cat_id),
                 status=ListingStatus.SYNCED,
                 dry_run=True,
@@ -468,6 +562,17 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
                 )
             rep_image_url = self.upload_image(thumb, access_token)
 
+        if not product.localization.detail_section_images or not all(
+            p.startswith("http") or Path(p).exists()
+            for p in product.localization.detail_section_images
+        ):
+            ImageLocalizationPipeline(settings=self.settings).regenerate_product_detail_page(
+                product=product,
+                use_llm=False,
+            )
+
+        detail_content_cdn = self.upload_detail_section_images(product, access_token)
+
         payload = self.build_payload(
             product=product,
             rep_image_url=rep_image_url,
@@ -475,8 +580,54 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
             return_address_id=addr["return_address_id"],
             as_phone=addr["phone_number"],
             hidden_test=hidden_test,
+            detail_content_override=detail_content_cdn,
         )
         cat_id = payload["originProduct"]["leafCategoryId"]
+
+        existing_live = self._find_existing_synced_listing(product.product_id, dry_run=False)
+        existing_origin_no = (
+            self._resolve_origin_product_no(existing_live, access_token)
+            if existing_live
+            else None
+        )
+
+        if existing_live and existing_origin_no:
+            put_resp = httpx.put(
+                f"{self.COMMERCE_ORIGIN_PRODUCT_URL}/{existing_origin_no}",
+                json=payload,
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=15.0,
+            )
+            if put_resp.is_success:
+                data = put_resp.json() if put_resp.text else {}
+                ch_no = str(
+                    data.get("smartstoreChannelProductNo")
+                    or existing_live.marketplace_product_id
+                    or existing_origin_no
+                )
+                return MarketplacePublishResult(
+                    product_id=product.product_id,
+                    marketplace=self.marketplace,
+                    marketplace_product_id=ch_no,
+                    origin_product_id=existing_origin_no,
+                    action="UPDATE",
+                    category_id=str(cat_id),
+                    status=ListingStatus.SYNCED,
+                    dry_run=False,
+                    payload=payload,
+                )
+            if put_resp.status_code != 404:
+                return MarketplacePublishResult(
+                    product_id=product.product_id,
+                    marketplace=self.marketplace,
+                    origin_product_id=existing_origin_no,
+                    action="UPDATE",
+                    category_id=str(cat_id),
+                    status=ListingStatus.FAILED,
+                    dry_run=False,
+                    payload=payload,
+                    error_message=put_resp.text[:500],
+                )
 
         resp = httpx.post(
             self.COMMERCE_PRODUCTS_URL,
@@ -486,11 +637,14 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
         )
         if resp.is_success:
             data = resp.json()
-            mp_no = str(data.get("smartstoreChannelProductNo") or data.get("originProductNo") or "")
+            origin_no = str(data.get("originProductNo") or "")
+            mp_no = str(data.get("smartstoreChannelProductNo") or origin_no or "")
             return MarketplacePublishResult(
                 product_id=product.product_id,
                 marketplace=self.marketplace,
                 marketplace_product_id=mp_no,
+                origin_product_id=origin_no,
+                action="CREATE",
                 category_id=str(cat_id),
                 status=ListingStatus.SYNCED,
                 dry_run=False,
@@ -499,6 +653,7 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
         return MarketplacePublishResult(
             product_id=product.product_id,
             marketplace=self.marketplace,
+            action="CREATE",
             category_id=str(cat_id),
             status=ListingStatus.FAILED,
             dry_run=False,

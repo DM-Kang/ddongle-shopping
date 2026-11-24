@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 import httpx
 from pydantic import BaseModel, Field
 
@@ -88,6 +88,31 @@ class PublishRequest(BaseModel):
     hidden_test: bool = False
 
 
+class RegenerateDetailRequest(BaseModel):
+    """Regenerate 860px visual detail-page JPG slices for a product."""
+
+    theme: str | None = None
+    use_llm: bool = False
+    copy_overrides: dict[str, Any] = Field(default_factory=dict)
+
+
+class UploadedImageItem(BaseModel):
+    """Base64-encoded product photo uploaded from the review dashboard."""
+
+    filename: str = "photo.jpg"
+    data_base64: str
+
+
+class ApplyProductImagesRequest(BaseModel):
+    """Apply real product photos (uploaded files and/or URLs) and re-render detail slices."""
+
+    uploaded_images: list[UploadedImageItem] = Field(default_factory=list)
+    image_urls: list[str] = Field(default_factory=list)
+    clean_ocr: bool = False
+    theme: str | None = None
+    copy_overrides: dict[str, Any] = Field(default_factory=dict)
+
+
 class SyncCheckRequest(BaseModel):
     """Source stock/price verification payload."""
 
@@ -108,7 +133,7 @@ class CollectOrderRequest(BaseModel):
 
     marketplace: MarketplaceType = MarketplaceType.NAVER
     marketplace_product_id: str | None = None
-    buyer_name: str = "김동글"
+    buyer_name: str = "최똥글"
     pccc: str = "P123456789012"
     quantity: int = Field(default=1, ge=1, le=50)
     shipping_address: str = "서울특별시 강남구 테헤란로 152"
@@ -274,6 +299,12 @@ def create_app(
             raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다.")
         return product.model_dump(mode="json")
 
+    @application.delete("/api/products/{product_id}")
+    def delete_product(product_id: str) -> dict[str, Any]:
+        if not repository.delete_product(product_id):
+            raise HTTPException(status_code=404, detail="삭제할 상품을 찾을 수 없습니다.")
+        return {"deleted": True, "product_id": product_id}
+
     @application.post("/api/products/{product_id}/review")
     def review_product(product_id: str, req: ReviewDecisionRequest) -> dict[str, Any]:
         product = repository.get_product(product_id)
@@ -322,6 +353,56 @@ def create_app(
             results.append(result.model_dump(mode="json"))
 
         return {"product_id": product_id, "listings": results}
+
+    @application.post("/api/products/{product_id}/detail-page/regenerate")
+    def regenerate_detail_page(product_id: str, req: RegenerateDetailRequest) -> dict[str, Any]:
+        product = repository.get_product(product_id)
+        if not product:
+            raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다.")
+        updated = orchestrator.image_pipeline.regenerate_product_detail_page(
+            product=product,
+            theme=req.theme,
+            use_llm=req.use_llm,
+            copy_overrides=req.copy_overrides or None,
+        )
+        repository.save_product(updated)
+        return updated.model_dump(mode="json")
+
+    @application.post("/api/products/{product_id}/images")
+    def apply_product_images(product_id: str, req: ApplyProductImagesRequest) -> dict[str, Any]:
+        product = repository.get_product(product_id)
+        if not product:
+            raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다.")
+        try:
+            updated = orchestrator.image_pipeline.apply_custom_product_images(
+                product=product,
+                uploaded_images=[item.model_dump() for item in req.uploaded_images],
+                image_urls=req.image_urls,
+                clean_ocr=req.clean_ocr,
+                theme=req.theme,
+                copy_overrides=req.copy_overrides or None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        repository.save_product(updated)
+        return updated.model_dump(mode="json")
+
+    @application.get("/api/products/{product_id}/assets/{filename}")
+    def get_product_asset(product_id: str, filename: str) -> FileResponse:
+        if (
+            "/" in product_id
+            or "\\" in product_id
+            or ".." in product_id
+            or "/" in filename
+            or "\\" in filename
+            or ".." in filename
+        ):
+            raise HTTPException(status_code=400, detail="잘못된 에셋 경로입니다.")
+        assets_root = (cfg.ensure_home_dirs() / "assets" / product_id).resolve()
+        target = (assets_root / filename).resolve()
+        if not str(target).startswith(str(assets_root)) or not target.is_file():
+            raise HTTPException(status_code=404, detail="상세 이미지 파일을 찾을 수 없습니다.")
+        return FileResponse(target)
 
     @application.get("/api/listings")
     def list_listings(product_id: str | None = Query(default=None)) -> list[dict[str, Any]]:

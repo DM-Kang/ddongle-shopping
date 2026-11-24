@@ -80,6 +80,9 @@
     table { width: 100%; border-collapse: collapse; font-size: 14px; }
     th, td { padding: 12px 10px; border-bottom: 1px solid var(--border); text-align: left; }
     th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
+    .nowrap { white-space: nowrap; }
+    .action-row { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
+    .action-row button { padding: 7px 10px; font-size: 12px; white-space: nowrap; }
     .badge {
       display: inline-block;
       padding: 2px 8px;
@@ -212,19 +215,21 @@
 
     <section class="card">
       <h2 style="margin-top:0;font-size:16px;">Human-in-the-Loop 검수 큐</h2>
+      <div style="overflow-x:auto;">
       <table>
         <thead>
           <tr>
             <th>상품명 (네이버 SEO)</th>
-            <th>플랫폼</th>
-            <th>컴플라이언스</th>
-            <th>권장가 (네이버 / 쿠팡)</th>
-            <th>검수 상태</th>
-            <th>작업</th>
+            <th class="nowrap">플랫폼</th>
+            <th class="nowrap">컴플라이언스</th>
+            <th class="nowrap">권장가 (네이버 / 쿠팡)</th>
+            <th class="nowrap">검수 상태</th>
+            <th class="nowrap">작업</th>
           </tr>
         </thead>
         <tbody id="product-rows"></tbody>
       </table>
+      </div>
     </section>
 
     <section class="card" id="detail-panel" style="display:none;">
@@ -240,7 +245,34 @@
           ></iframe>
         </div>
         <div>
-          <h3>상세페이지 미리보기</h3>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <h3 style="margin:0;">상세페이지 미리보기 <span id="detail-engine-badge" class="pill" style="margin-left:6px;"></span></h3>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <select id="detail-theme-select" style="width:auto;padding:5px 8px;font-size:12px;">
+                <option value="warm_living">웜 리빙 (바라하우스 스타일)</option>
+                <option value="clean_tech">클린 테크 (미니멀)</option>
+                <option value="outdoor_camping">아웃도어 (캠핑)</option>
+              </select>
+              <button class="btn-secondary" style="padding:6px 10px;font-size:12px;" onclick="regenerateSelectedDetail()">이미지 재생성</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;margin-bottom:8px;">
+            <input id="detail-headline-input" type="text" placeholder="상세페이지 메인 헤드라인 수정..." style="font-size:12px;padding:6px 9px;flex:1;" />
+          </div>
+          <div style="background:rgba(15,23,42,.55);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px;display:grid;gap:8px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <img id="detail-thumb-preview" alt="대표 썸네일" style="width:52px;height:52px;border-radius:6px;object-fit:cover;border:1px solid var(--border);background:#fff;flex-shrink:0;" />
+              <div style="flex:1;min-width:190px;display:grid;gap:4px;">
+                <div style="font-size:12px;font-weight:600;color:var(--text);">실사 상품 사진 직접 넣기 (파일 선택 또는 아래 URL 입력)</div>
+                <input id="detail-upload-files" type="file" accept="image/*" multiple style="font-size:11px;padding:4px 6px;width:100%;" />
+              </div>
+              <label style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">
+                <input id="detail-clean-ocr" type="checkbox" style="width:auto;" /> 워터마크 블러
+              </label>
+              <button class="btn-primary" style="padding:7px 12px;font-size:12px;white-space:nowrap;" onclick="applySelectedProductImages()">실사 사진 적용</button>
+            </div>
+            <textarea id="detail-image-urls" rows="2" placeholder="또는 실사 이미지 URL 입력 (한 줄에 1개씩, https://...)" style="width:100%;font-size:11px;padding:6px 8px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;resize:vertical;"></textarea>
+          </div>
           <iframe
             id="detail-frame"
             sandbox
@@ -268,7 +300,7 @@
         </div>
         <div class="field">
           <label for="order-buyer">수취인명</label>
-          <input id="order-buyer" type="text" value="김동글" style="width:120px;" placeholder="수취인명" />
+          <input id="order-buyer" type="text" value="최똥글" style="width:120px;" placeholder="수취인명" />
         </div>
         <div class="field">
           <label for="order-pccc">개인통관고유부호</label>
@@ -387,16 +419,19 @@
             const tr = document.createElement('tr');
             tr.innerHTML = `
               <td><strong>${p.localization.naver_title}</strong><br><small style="color:#94a3b8">${p.product_id}</small></td>
-              <td>${p.candidate.platform}</td>
-              <td><span class="badge ${p.compliance.status}">${p.compliance.status}</span></td>
-              <td>${naverP}원 / ${coupangP}원</td>
-              <td><span class="badge ${p.review_status}">${p.review_status}</span></td>
-              <td>
-                <button class="btn-ghost" onclick='inspectProduct(${JSON.stringify(p.product_id)})'>상세</button>
-                <button class="btn-ok" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "APPROVED")'>승인</button>
-                <button class="btn-danger" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "REJECTED")'>반려</button>
-                <button class="btn-ghost" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER"], true)'>비공개 등록(네이버)</button>
-                <button class="btn-primary" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER", "COUPANG"], false)'>등록</button>
+              <td class="nowrap">${p.candidate.platform}</td>
+              <td class="nowrap"><span class="badge ${p.compliance.status}">${p.compliance.status}</span></td>
+              <td class="nowrap">${naverP}원 / ${coupangP}원</td>
+              <td class="nowrap"><span class="badge ${p.review_status}">${p.review_status}</span></td>
+              <td class="nowrap">
+                <div class="action-row">
+                  <button class="btn-ghost" onclick='inspectProduct(${JSON.stringify(p.product_id)})'>상세</button>
+                  <button class="btn-ok" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "APPROVED")'>승인</button>
+                  <button class="btn-danger" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "REJECTED")'>반려</button>
+                  <button class="btn-ghost" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER"], true)'>비공개 등록(네이버)</button>
+                  <button class="btn-primary" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER", "COUPANG"], false)'>등록</button>
+                  <button class="btn-ghost" style="color:#f87171;border:1px solid rgba(248,113,113,.35);" onclick='deleteProduct(${JSON.stringify(p.product_id)})'>삭제</button>
+                </div>
               </td>
             `;
             tbody.appendChild(tr);
@@ -537,13 +572,16 @@
         .replace(/"/g, '&quot;');
     }
 
-    function wrapPreviewDoc(bodyHtml) {
+    function wrapPreviewDoc(bodyHtml, flushImages = false) {
+      const baseTag = `<base href="${window.location.origin}/" />`;
+      const bodyPad = flushImages ? '0' : '20px';
       return `<!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
+  ${baseTag}
   <style>
-    body { margin: 0; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif; color: #0f172a; background: #fff; line-height: 1.6; font-size: 14px; }
+    body { margin: 0; padding: ${bodyPad}; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif; color: #0f172a; background: #fff; line-height: 1.6; font-size: 14px; }
     .ddongle-detail header, .md-doc header { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; }
     h1 { margin: 0; font-size: 17px; color: #0f172a; }
     h2 { margin: 18px 0 8px; font-size: 15px; color: #1e293b; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
@@ -646,24 +684,135 @@
     }
 
     function renderDetailPanel(p, shouldScroll = true) {
+      const switchedProduct = _selectedProductId !== p.product_id;
       _selectedProductId = p.product_id;
+      const themeSel = document.getElementById('detail-theme-select');
+      const headlineInput = document.getElementById('detail-headline-input');
+      const engineBadge = document.getElementById('detail-engine-badge');
+      const thumbPreview = document.getElementById('detail-thumb-preview');
+      const urlInput = document.getElementById('detail-image-urls');
+      if (themeSel && p.localization.detail_theme) {
+        themeSel.value = p.localization.detail_theme;
+      }
+      if (headlineInput && (switchedProduct || document.activeElement !== headlineInput)) {
+        headlineInput.value = (p.localization.detail_copy && p.localization.detail_copy.headline) || p.localization.naver_title || '';
+      }
+      if (urlInput && (switchedProduct || document.activeElement !== urlInput)) {
+        const httpUrls = (p.candidate && p.candidate.image_urls ? p.candidate.image_urls : []).filter(u => /^https?:\/\//.test(u));
+        urlInput.value = httpUrls.join('\n');
+      }
+      if (engineBadge) {
+        const count = (p.localization.detail_section_images || []).length;
+        const eng = (p.localization.detail_copy && p.localization.detail_copy.render_engine) || 'html';
+        engineBadge.textContent = count ? `860px JPG ${count}장 · ${eng}` : eng;
+      }
+
       const pHash = JSON.stringify(p);
       const panel = document.getElementById('detail-panel');
       panel.style.display = 'block';
       if (pHash !== _selectedProductHash) {
         _selectedProductHash = pHash;
+        const ts = Date.now();
+        if (thumbPreview) {
+          thumbPreview.src = `${window.location.origin}/api/products/${p.product_id}/assets/thumbnail_1000x1000.jpg?t=${ts}`;
+        }
         updateIframePreservingScroll(
           document.getElementById('detail-report-frame'),
-          wrapPreviewDoc(buildAnalysisReportHtml(p))
+          wrapPreviewDoc(buildAnalysisReportHtml(p), false)
         );
+        const detailHtml = (p.localization.detail_preview_html || p.localization.detail_page_html || '')
+          .replaceAll('/api/products/', `${window.location.origin}/api/products/`)
+          .replace(/(\/api\/products\/[^"']+\.(?:jpg|jpeg|png|gif|webp))/gi, `$1?t=${ts}`);
         updateIframePreservingScroll(
           document.getElementById('detail-frame'),
-          wrapPreviewDoc(p.localization.detail_page_html)
+          wrapPreviewDoc(detailHtml, Boolean(p.localization.detail_section_images && p.localization.detail_section_images.length))
         );
       }
       if (shouldScroll) {
         panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
+    }
+
+    function readFileAsDataUrl(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve({ filename: file.name || 'photo.jpg', data_base64: String(reader.result || '') });
+        reader.onerror = () => reject(new Error(`파일 읽기 실패: ${file.name}`));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function applySelectedProductImages() {
+      if (!_selectedProductId) return;
+      const fileInput = document.getElementById('detail-upload-files');
+      const urlInput = document.getElementById('detail-image-urls');
+      const cleanOcr = Boolean(document.getElementById('detail-clean-ocr')?.checked);
+      const theme = document.getElementById('detail-theme-select')?.value || 'warm_living';
+      const headline = document.getElementById('detail-headline-input')?.value?.trim();
+      const copyOverrides = headline ? { headline } : {};
+
+      const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
+      const imageUrls = (urlInput ? urlInput.value : '')
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      if (!files.length && !imageUrls.length) {
+        alert('업로드할 이미지 파일을 선택하거나 이미지 URL을 입력해 주세요.');
+        return;
+      }
+
+      const badge = document.getElementById('detail-engine-badge');
+      if (badge) badge.textContent = '실사 이미지 적용 중...';
+
+      try {
+        const uploadedImages = await Promise.all(files.map(readFileAsDataUrl));
+        const res = await fetch(`/api/products/${_selectedProductId}/images`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            uploaded_images: uploadedImages,
+            image_urls: imageUrls,
+            clean_ocr: cleanOcr,
+            theme,
+            copy_overrides: copyOverrides,
+          })
+        });
+        const body = await res.json();
+        if (!res.ok) {
+          alert(body.detail || '실사 이미지 적용 실패');
+          return;
+        }
+        if (fileInput) fileInput.value = '';
+        _selectedProductHash = '';
+        renderDetailPanel(body, false);
+        await refreshAll();
+      } catch (err) {
+        alert(err && err.message ? err.message : '이미지 처리 오류');
+      }
+    }
+
+    async function regenerateSelectedDetail() {
+      if (!_selectedProductId) return;
+      const theme = document.getElementById('detail-theme-select')?.value || 'warm_living';
+      const headline = document.getElementById('detail-headline-input')?.value?.trim();
+      const copyOverrides = headline ? { headline } : {};
+      const badge = document.getElementById('detail-engine-badge');
+      if (badge) badge.textContent = '렌더링 중...';
+
+      const res = await fetch(`/api/products/${_selectedProductId}/detail-page/regenerate`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ theme, use_llm: false, copy_overrides: copyOverrides })
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.detail || '상세 이미지 재생성 실패');
+        return;
+      }
+      const updated = await res.json();
+      _selectedProductHash = '';
+      renderDetailPanel(updated, false);
     }
 
     async function inspectProduct(id) {
@@ -697,10 +846,28 @@
       } else {
         const summaryLines = data.listings.map(l => {
           const modeTxt = l.dry_run ? 'Dry-Run' : (hiddenTest ? '실서버 비공개(전시중지)' : '실서버 노출');
+          const actTxt = l.action === 'UPDATE' ? '기존 상품 업데이트' : '신규 등록';
           const detailTxt = l.status === 'SYNCED' ? `상품번호: ${l.marketplace_product_id}` : `오류: ${l.error_message}`;
-          return `${l.marketplace} [${l.status} · ${modeTxt}] ${detailTxt}`;
+          return `${l.marketplace} [${l.status} · ${actTxt} · ${modeTxt}] ${detailTxt}`;
         });
         alert(summaryLines.join('\n'));
+      }
+      await refreshAll();
+    }
+
+    async function deleteProduct(id) {
+      if (!confirm(`상품(${id})을 검수 큐에서 삭제할까요?`)) return;
+      const res = await fetch(`/api/products/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.detail || '삭제 실패');
+        return;
+      }
+      if (_selectedProductId === id) {
+        _selectedProductId = null;
+        _selectedProductHash = '';
+        const panel = document.getElementById('detail-panel');
+        if (panel) panel.style.display = 'none';
       }
       await refreshAll();
     }
@@ -713,7 +880,7 @@
 
     async function collectOrder(autoFulfill) {
       const marketplace = document.getElementById('order-market').value;
-      const buyer_name = document.getElementById('order-buyer').value.trim() || '김동글';
+      const buyer_name = document.getElementById('order-buyer').value.trim() || '최똥글';
       const pccc = document.getElementById('order-pccc').value.trim();
       const quantity = parseInt(document.getElementById('order-qty').value || '1', 10);
       const dispatch_policy = document.getElementById('order-dispatch-policy').value;
@@ -941,6 +1108,7 @@
           metaLines.push(`반품지: ${m.return_centers.length}건 (대표 코드 ${escapeHtml(firstRet)})`);
         }
         if (m.seller_id) metaLines.push(`판매자 ID: ${escapeHtml(m.seller_id)}`);
+        if (m.crossborder_ready !== undefined) metaLines.push(`크로스보더 API: ${m.crossborder_ready ? '준비됨' : 'OAuth 토큰 필요'}`);
         if (c.expires_at) metaLines.push(`토큰 만료: ${escapeHtml(String(c.expires_at).slice(0, 19).replace('T', ' '))} UTC`);
         const metaPreview = (Object.keys(m).length || verifyState)
           ? `<div class="conn-meta"><div>${verifyState}</div><div>${metaLines.join(' · ') || '연동 정보 저장됨'}</div></div>`
@@ -1043,7 +1211,9 @@
       });
       const data = await res.json();
       if (!res.ok) { alert(data.detail || `${platform} 연결 실패`); return; }
-      showConnBanner(`[${platform} 연결 성공] 상태: ${data.status}`);
+      const liveVerified = data.connection && data.connection.metadata && data.connection.metadata.live_verified;
+      const modeTxt = liveVerified ? '실서버 서명 인증 성공' : `연결 성공 (${data.status})`;
+      showConnBanner(`[${platform} ${modeTxt}]`);
       await refreshAll();
     }
 

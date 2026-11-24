@@ -125,7 +125,7 @@ class MarketplaceOrderCollector:
             product_id=product.product_id,
             sku_id=opt.sku_id if opt else "",
             option_name=opt.korean_name if opt else "단품",
-            buyer_name=sim.get("buyer_name", "김동글"),
+            buyer_name=sim.get("buyer_name", "최똥글"),
             recipient_phone=sim.get("recipient_phone", "010-4820-1920"),
             shipping_address=sim.get("shipping_address", "서울특별시 강남구 테헤란로 152"),
             zip_code=sim.get("zip_code", "06236"),
