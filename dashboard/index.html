@@ -227,7 +227,12 @@
       <div class="detail-box">
         <div>
           <h3>컴플라이언스 & 마진 분석</h3>
-          <pre id="detail-compliance"></pre>
+          <iframe
+            id="detail-report-frame"
+            sandbox
+            title="컴플라이언스 및 마진 분석 리포트"
+            style="width:100%;height:520px;border:1px solid var(--border);border-radius:8px;background:#fff;"
+          ></iframe>
         </div>
         <div>
           <h3>상세페이지 미리보기</h3>
@@ -285,7 +290,12 @@
         </thead>
         <tbody id="order-rows"></tbody>
       </table>
-      <pre id="order-timeline" style="display:none;margin-top:14px;height:240px;"></pre>
+      <iframe
+        id="order-timeline-frame"
+        sandbox
+        title="주문 풀필먼트 진행 리포트"
+        style="display:none;width:100%;height:320px;margin-top:14px;border:1px solid var(--border);border-radius:8px;background:#fff;"
+      ></iframe>
     </section>
     </div>
 
@@ -437,37 +447,129 @@
       await refreshAll();
     }
 
-    async function inspectProduct(id) {
-      const res = await fetch(`/api/products/${id}`);
-      const p = await res.json();
-      const panel = document.getElementById('detail-panel');
-      panel.style.display = 'block';
-      document.getElementById('detail-compliance').textContent = JSON.stringify({
-        compliance: p.compliance,
-        pricing: p.pricing_by_market,
-        categories: p.matched_categories
-      }, null, 2);
-      const previewDoc = `<!DOCTYPE html>
+    function escapeHtml(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function wrapPreviewDoc(bodyHtml) {
+      return `<!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
   <style>
     body { margin: 0; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif; color: #0f172a; background: #fff; line-height: 1.6; font-size: 14px; }
-    .ddongle-detail header { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; }
-    .ddongle-detail header h1 { margin: 0; font-size: 18px; color: #0f172a; }
-    .ddongle-detail section { margin-bottom: 18px; }
-    .ddongle-detail h2, .ddongle-detail h3 { margin: 0 0 8px; font-size: 15px; color: #1e293b; }
-    .ddongle-detail .notice { background: #eff6ff; border-left: 4px solid #3b82f6; padding: 12px 14px; border-radius: 6px; }
-    .ddongle-detail .policy { background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px 14px; border-radius: 6px; color: #475569; font-size: 13px; }
-    .ddongle-detail ul { margin: 6px 0 0; padding-left: 20px; }
-    .ddongle-detail table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
-    .ddongle-detail th, .ddongle-detail td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
-    .ddongle-detail th { background: #f1f5f9; color: #334155; font-weight: 600; }
+    .ddongle-detail header, .md-doc header { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; }
+    h1 { margin: 0; font-size: 17px; color: #0f172a; }
+    h2 { margin: 18px 0 8px; font-size: 15px; color: #1e293b; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+    h3 { margin: 12px 0 6px; font-size: 14px; color: #1e293b; }
+    section { margin-bottom: 16px; }
+    .notice, .callout-info { background: #eff6ff; border-left: 4px solid #3b82f6; padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; }
+    .callout-ok { background: #f0fdf4; border-left: 4px solid #22c55e; padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; color: #166534; }
+    .callout-warn { background: #fffbeb; border-left: 4px solid #f59e0b; padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; color: #92400e; }
+    .callout-danger { background: #fef2f2; border-left: 4px solid #ef4444; padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; color: #991b1b; }
+    .policy { background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px 14px; border-radius: 6px; color: #475569; font-size: 13px; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #e2e8f0; color: #1e293b; }
+    .pill-PASS, .pill-CLEARED, .pill-DOMESTIC_DISPATCHED { background: #dcfce7; color: #166534; }
+    .pill-REVIEW { background: #fef3c7; color: #92400e; }
+    .pill-BLOCK { background: #fee2e2; color: #991b1b; }
+    ul { margin: 6px 0 0; padding-left: 20px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; }
+    th { background: #f1f5f9; color: #334155; font-weight: 600; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    a { color: #2563eb; text-decoration: none; }
+    a:hover { text-decoration: underline; }
   </style>
 </head>
-<body>${p.localization.detail_page_html}</body>
+<body>${bodyHtml}</body>
 </html>`;
-      document.getElementById('detail-frame').srcdoc = previewDoc;
+    }
+
+    function buildAnalysisReportHtml(p) {
+      const c = p.compliance;
+      const cand = p.candidate;
+      const naver = p.pricing_by_market.NAVER;
+      const coupang = p.pricing_by_market.COUPANG;
+      const fmtWon = (v) => (v !== undefined && v !== null) ? `${Number(v).toLocaleString()}원` : '-';
+      const fmtPct = (v) => (v !== undefined && v !== null) ? `${(Number(v) * 100).toFixed(1)}%` : '-';
+      const bizLabel = p.business_model === 'buying_agency' ? '해외구매대행' : '사입 판매';
+
+      const compBoxCls = c.status === 'PASS' ? 'callout-ok' : (c.status === 'REVIEW' ? 'callout-warn' : 'callout-danger');
+      const issuesHtml = (c.issues && c.issues.length)
+        ? `<ul>${c.issues.map(i => `<li><strong>[${escapeHtml(i.category)}]</strong> ${escapeHtml(i.message)} ${i.suggestion ? `<br><small>권고: ${escapeHtml(i.suggestion)}</small>` : ''}</li>`).join('')}</ul>`
+        : '<p style="margin:4px 0 0;">검출된 상표권·금지어·통관 위험 요소가 없습니다.</p>';
+
+      const warnings = [...(naver?.option_guardrail_warnings || []), ...(coupang?.option_guardrail_warnings || [])];
+      const warnHtml = warnings.length
+        ? `<div class="callout-warn"><strong>옵션 가격 편차 경고</strong><ul>${warnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul></div>`
+        : '';
+
+      const catRows = Object.entries(p.matched_categories || {}).map(([mkt, info]) =>
+        `<tr><td>${escapeHtml(mkt)}</td><td>${escapeHtml(info.path)}</td><td><code>${escapeHtml(info.category_id)}</code> (신뢰도 ${Math.round((info.confidence || 0) * 100)}%)</td></tr>`
+      ).join('');
+
+      return `<article class="md-doc">
+        <header>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <h1>${escapeHtml(p.localization.naver_title)}</h1>
+            <span class="pill pill-${escapeHtml(c.status)}">${escapeHtml(c.status)}</span>
+          </div>
+          <div style="font-size:12px;color:#475569;margin-top:6px;">
+            플랫폼: <strong>${escapeHtml(cand.platform)}</strong> · 판매방식: <strong>${bizLabel}</strong> · 판매자: <strong>${escapeHtml(cand.seller.seller_name)}</strong> (${escapeHtml(cand.seller.grade)}등급, ${cand.seller.score}점)
+            <br>원본 링크: <a href="${escapeHtml(cand.source_url)}" target="_blank" rel="noopener">${escapeHtml(cand.source_url)}</a>
+          </div>
+        </header>
+
+        <section>
+          <h2>1. 컴플라이언스 검수 결과</h2>
+          <div class="${compBoxCls}">
+            <strong>판정: ${escapeHtml(c.status)}</strong> · KC 인증 대상: <strong>${c.kc_required ? '예' : '아니오'}</strong> · 구매대행 특례: <strong>${c.buying_agency_exempt_possible ? '적용 가능' : '해당 없음/불가'}</strong>
+            ${issuesHtml}
+          </div>
+        </section>
+
+        <section>
+          <h2>2. 원가 · 마진 시뮬레이션 (네이버 vs 쿠팡)</h2>
+          ${warnHtml}
+          <table>
+            <thead>
+              <tr><th>항목</th><th class="num">네이버 스마트스토어</th><th class="num">쿠팡 윙</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>중국 도매원가 (${cand.base_price_cny} CNY)</td><td class="num">${fmtWon(naver?.source_cost_krw)}</td><td class="num">${fmtWon(coupang?.source_cost_krw)}</td></tr>
+              <tr><td>중국 내 배송비</td><td class="num">${fmtWon(naver?.cn_shipping_krw)}</td><td class="num">${fmtWon(coupang?.cn_shipping_krw)}</td></tr>
+              <tr><td>국제 물류비 (적용 무게 ${naver?.billable_weight_kg ?? coupang?.billable_weight_kg ?? '-'}kg)</td><td class="num">${fmtWon(naver?.intl_shipping_krw)}</td><td class="num">${fmtWon(coupang?.intl_shipping_krw)}</td></tr>
+              <tr><td>관세 + 부가세 (${naver?.is_duty_exempt ? '$150 이하 면세' : '과세'})</td><td class="num">${fmtWon((naver?.customs_duty_krw || 0) + (naver?.vat_krw || 0))}</td><td class="num">${fmtWon((coupang?.customs_duty_krw || 0) + (coupang?.vat_krw || 0))}</td></tr>
+              <tr><td>마켓 수수료 + CS 예비비</td><td class="num">${fmtWon((naver?.marketplace_fee_krw || 0) + (naver?.cs_reserve_krw || 0))}</td><td class="num">${fmtWon((coupang?.marketplace_fee_krw || 0) + (coupang?.cs_reserve_krw || 0))}</td></tr>
+              <tr><td>손익분기 판매가</td><td class="num">${fmtWon(naver?.breakeven_price_krw)}</td><td class="num">${fmtWon(coupang?.breakeven_price_krw)}</td></tr>
+              <tr><td><strong>권장 판매가</strong></td><td class="num"><strong>${fmtWon(naver?.recommended_price_krw)}</strong></td><td class="num"><strong>${fmtWon(coupang?.recommended_price_krw)}</strong></td></tr>
+              <tr><td><strong>예상 순이익 (마진율)</strong></td><td class="num"><strong>${fmtWon(naver?.estimated_net_profit_krw)} (${fmtPct(naver?.estimated_margin_rate)})</strong></td><td class="num"><strong>${fmtWon(coupang?.estimated_net_profit_krw)} (${fmtPct(coupang?.estimated_margin_rate)})</strong></td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section>
+          <h2>3. 자동 매칭 카테고리 & SEO 제목</h2>
+          <p style="margin:4px 0;"><strong>네이버(50자):</strong> ${escapeHtml(p.localization.naver_title)}<br><strong>쿠팡:</strong> ${escapeHtml(p.localization.coupang_title)}</p>
+          <table>
+            <thead><tr><th>마켓</th><th>추천 카테고리 경로</th><th>코드</th></tr></thead>
+            <tbody>${catRows}</tbody>
+          </table>
+        </section>
+      </article>`;
+    }
+
+    async function inspectProduct(id) {
+      const res = await fetch(`/api/products/${id}`);
+      const p = await res.json();
+      const panel = document.getElementById('detail-panel');
+      panel.style.display = 'block';
+      document.getElementById('detail-report-frame').srcdoc = wrapPreviewDoc(buildAnalysisReportHtml(p));
+      document.getElementById('detail-frame').srcdoc = wrapPreviewDoc(p.localization.detail_page_html);
       panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
@@ -555,20 +657,40 @@
     }
 
     function showOrderTimeline(orderId) {
-      const orderObj = (window._ordersById || {})[orderId];
-      if (!orderObj) return;
-      const box = document.getElementById('order-timeline');
-      box.style.display = 'block';
-      box.textContent = JSON.stringify({
-        order_id: orderObj.order_id,
-        fulfillment_status: orderObj.fulfillment_status,
-        china_purchase: orderObj.china_purchase,
-        forwarder: orderObj.forwarder,
-        customs: orderObj.customs,
-        domestic_dispatch: orderObj.domestic_dispatch,
-        events: orderObj.events
-      }, null, 2);
-      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const o = (window._ordersById || {})[orderId];
+      if (!o) return;
+      const frame = document.getElementById('order-timeline-frame');
+      frame.style.display = 'block';
+      const eventsHtml = (o.events || []).map(ev =>
+        `<tr><td>${escapeHtml(ev.stage)}</td><td>${escapeHtml(ev.message)}</td><td>${escapeHtml(String(ev.occurred_at || '').slice(0, 19).replace('T', ' '))}</td></tr>`
+      ).join('');
+      const reportHtml = `<article class="md-doc">
+        <header>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <h1>주문 풀필먼트 리포트 · ${escapeHtml(o.order_id)}</h1>
+            <span class="pill pill-${escapeHtml(o.fulfillment_status)}">${escapeHtml(o.fulfillment_status)}</span>
+          </div>
+          <div style="font-size:12px;color:#475569;margin-top:4px;">
+            수취인: <strong>${escapeHtml(o.buyer_name)}</strong> · 개인통관고유부호: <strong>${escapeHtml(o.pccc)}</strong> · 배송지: ${escapeHtml(o.shipping_address)}
+          </div>
+        </header>
+        <table>
+          <thead><tr><th>구간</th><th>처리 내역</th></tr></thead>
+          <tbody>
+            <tr><td>중국 자동발주</td><td>${o.china_purchase ? `${escapeHtml(o.china_purchase.platform)} / ${escapeHtml(o.china_purchase.china_order_id)} (${o.china_purchase.paid_cny} CNY, 송장: ${escapeHtml(o.china_purchase.cn_tracking_number)})` : '미진행'}</td></tr>
+            <tr><td>배대지 접수</td><td>${o.forwarder ? `${escapeHtml(o.forwarder.forwarder_order_id)} (신고가 $${o.forwarder.declared_usd})` : '미진행'}</td></tr>
+            <tr><td>세관 통관</td><td>${o.customs ? `${escapeHtml(o.customs.customs_office)} · ${escapeHtml(o.customs.clearance_status)} (B/L: ${escapeHtml(o.customs.bl_number)})` : '미진행'}</td></tr>
+            <tr><td>국내 택배</td><td>${o.domestic_dispatch ? `${escapeHtml(o.domestic_dispatch.courier_name)} ${escapeHtml(o.domestic_dispatch.tracking_number)} (마켓 통보: ${o.domestic_dispatch.marketplace_notified ? '완료' : '대기'})` : '미진행'}</td></tr>
+          </tbody>
+        </table>
+        <h2>단계별 진행 이력</h2>
+        <table>
+          <thead><tr><th>단계</th><th>내용</th><th>시각 (UTC)</th></tr></thead>
+          <tbody>${eventsHtml}</tbody>
+        </table>
+      </article>`;
+      frame.srcdoc = wrapPreviewDoc(reportHtml);
+      frame.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
     function setMainView(view) {
