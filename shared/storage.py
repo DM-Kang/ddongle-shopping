@@ -18,6 +18,7 @@ from shared.schemas import (
     SyncCheckResult,
     utc_now,
 )
+from shared.security import CredentialCipher
 
 
 class ProductRepository:
@@ -31,6 +32,7 @@ class ProductRepository:
         else:
             home = self.settings.ensure_home_dirs()
             self.db_path = home / "ddongle.db"
+        self.cipher = CredentialCipher(self.db_path.parent)
         self._init_schema()
 
     @contextmanager
@@ -94,6 +96,21 @@ class ProductRepository:
                     fulfillment_status TEXT NOT NULL,
                     payload_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS platform_connections (
+                    platform TEXT PRIMARY KEY,
+                    auth_mode TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    encrypted_credentials TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    live_enabled INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS runtime_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
                 );
                 """
             )
@@ -333,3 +350,110 @@ class ProductRepository:
         with self._connect() as conn:
             val = conn.execute("SELECT 1").fetchone()
         return bool(val and val[0] == 1)
+
+    def upsert_platform_connection(
+        self,
+        platform: str,
+        auth_mode: str,
+        status: str,
+        credentials: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | None = None,
+        expires_at: str = "",
+        live_enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        """Store encrypted platform credentials, auth status, and metadata."""
+        existing = self.get_platform_connection(platform, include_secrets=True)
+        merged_creds = dict(existing.get("credentials", {})) if existing else {}
+        if credentials:
+            for k, v in credentials.items():
+                if v is not None and v != "":
+                    merged_creds[k] = v
+        merged_meta = dict(existing.get("metadata", {})) if existing else {}
+        if metadata:
+            merged_meta.update(metadata)
+        final_live = (
+            live_enabled
+            if live_enabled is not None
+            else bool(existing.get("live_enabled", False) if existing else False)
+        )
+        now_iso = utc_now().isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO platform_connections
+                    (platform, auth_mode, status, encrypted_credentials, metadata_json, expires_at, live_enabled, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    platform,
+                    auth_mode,
+                    status,
+                    self.cipher.encrypt_dict(merged_creds),
+                    json.dumps(merged_meta, ensure_ascii=False),
+                    expires_at,
+                    1 if final_live else 0,
+                    now_iso,
+                ),
+            )
+        return self.get_platform_connection(platform, include_secrets=False) or {}
+
+    def get_platform_connection(
+        self,
+        platform: str,
+        include_secrets: bool = False,
+    ) -> dict[str, Any] | None:
+        """Retrieve a platform connection record (secrets omitted unless requested)."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM platform_connections WHERE platform = ?",
+                (platform,),
+            ).fetchone()
+        if not row:
+            return None
+        creds = self.cipher.decrypt_dict(row["encrypted_credentials"])
+        item: dict[str, Any] = {
+            "platform": row["platform"],
+            "auth_mode": row["auth_mode"],
+            "status": row["status"],
+            "metadata": json.loads(row["metadata_json"] or "{}"),
+            "expires_at": row["expires_at"],
+            "live_enabled": bool(row["live_enabled"]),
+            "updated_at": row["updated_at"],
+            "configured_keys": sorted(creds.keys()),
+        }
+        if include_secrets:
+            item["credentials"] = creds
+        return item
+
+    def list_platform_connections(self) -> list[dict[str, Any]]:
+        """List all stored platform connection statuses without raw secrets."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT platform FROM platform_connections ORDER BY platform ASC"
+            ).fetchall()
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            conn_info = self.get_platform_connection(row["platform"], include_secrets=False)
+            if conn_info:
+                results.append(conn_info)
+        return results
+
+    def set_runtime_setting(self, key: str, value: str) -> None:
+        """Persist a runtime configuration flag such as dry_run mode."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO runtime_settings (key, value, updated_at)
+                VALUES (?, ?, ?)
+                """,
+                (key, value, utc_now().isoformat()),
+            )
+
+    def get_runtime_setting(self, key: str, default: str = "") -> str:
+        """Fetch a persisted runtime configuration value."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM runtime_settings WHERE key = ?",
+                (key,),
+            ).fetchone()
+        return row["value"] if row else default

@@ -5,11 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+import httpx
 from pydantic import BaseModel, Field
 
 from services.api.pipeline import SourcingPipelineOrchestrator
+from services.connections.manager import ConnectionManager
 from services.marketplaces.coupang import CoupangWingAdapter
 from services.marketplaces.naver import NaverSmartStoreAdapter
 from services.sourcing.demand import DemandAnalyzer
@@ -125,6 +127,32 @@ class UpdateOrderPCCCRequest(BaseModel):
     retry_fulfill: bool = True
 
 
+class SaveConnectionCredentialsRequest(BaseModel):
+    """Encrypted credential/session save payload for a marketplace or China platform."""
+
+    auth_mode: str = "api_key"
+    credentials: dict[str, str] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class TestConnectionRequest(BaseModel):
+    """Test connectivity and optionally trigger live token/center sync."""
+
+    live_request: bool = False
+
+
+class ToggleLiveRequest(BaseModel):
+    """Per-platform live execution safety flag."""
+
+    live_enabled: bool
+
+
+class GlobalModeRequest(BaseModel):
+    """Global Dry-Run vs Live safety switch payload."""
+
+    dry_run: bool
+
+
 def create_app(
     settings: Settings | None = None,
     repo: ProductRepository | None = None,
@@ -132,10 +160,13 @@ def create_app(
     """Create and configure the FastAPI application instance."""
     cfg = settings or get_settings()
     repository = repo or ProductRepository(settings=cfg)
+    connection_manager = ConnectionManager(settings=cfg, repo=repository)
+    cfg.dry_run = connection_manager.get_effective_dry_run()
+
     orchestrator = SourcingPipelineOrchestrator(settings=cfg, repo=repository)
     demand = DemandAnalyzer(settings=cfg)
-    naver_adapter = NaverSmartStoreAdapter(settings=cfg, repo=repository)
-    coupang_adapter = CoupangWingAdapter(settings=cfg)
+    naver_adapter = connection_manager.naver
+    coupang_adapter = connection_manager.coupang
     sync_service = SyncService(settings=cfg, repo=repository)
     order_collector = MarketplaceOrderCollector(settings=cfg, repo=repository)
     fulfillment_orchestrator = OrderFulfillmentOrchestrator(settings=cfg, repo=repository)
@@ -148,7 +179,7 @@ def create_app(
             "status": "ok",
             "app": cfg.app_name,
             "db_ok": repository.ping(),
-            "dry_run": cfg.dry_run,
+            "dry_run": connection_manager.get_effective_dry_run(),
         }
 
     @application.get("/", response_class=HTMLResponse)
@@ -347,7 +378,81 @@ def create_app(
     @application.get("/auth/naver/callback")
     def naver_oauth_callback(code: str, state: str) -> dict[str, str]:
         token_info = naver_adapter.exchange_code_for_token(code=code, state=state)
+        repository.upsert_platform_connection(
+            platform="NAVER",
+            auth_mode="oauth2",
+            status="CONNECTED",
+            metadata={"seller_id": token_info["seller_id"]},
+            expires_at=token_info["expires_at"],
+        )
         return {"status": "connected", "seller_id": token_info["seller_id"]}
+
+    @application.get("/api/connections")
+    def list_connections() -> dict[str, Any]:
+        return connection_manager.list_connections()
+
+    @application.get("/api/connections/egress-ip")
+    def get_egress_ip() -> dict[str, str]:
+        return connection_manager.get_public_egress_ip()
+
+    @application.post("/api/connections/{platform}/credentials")
+    def save_connection_credentials(
+        platform: str,
+        req: SaveConnectionCredentialsRequest,
+    ) -> dict[str, Any]:
+        try:
+            return connection_manager.save_credentials(
+                platform=platform,
+                auth_mode=req.auth_mode,
+                credentials=req.credentials,
+                metadata=req.metadata,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @application.post("/api/connections/{platform}/test")
+    def test_connection(platform: str, req: TestConnectionRequest) -> dict[str, Any]:
+        try:
+            return connection_manager.test_connection(
+                platform=platform,
+                live_request=req.live_request,
+            )
+        except (ValueError, httpx.HTTPError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @application.post("/api/connections/{platform}/toggle-live")
+    def toggle_platform_live(platform: str, req: ToggleLiveRequest) -> dict[str, Any]:
+        try:
+            return connection_manager.toggle_platform_live(
+                platform=platform,
+                live_enabled=req.live_enabled,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @application.post("/api/settings/mode")
+    def set_global_mode(req: GlobalModeRequest) -> dict[str, Any]:
+        try:
+            return connection_manager.set_global_dry_run(req.dry_run)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @application.get("/auth/china/{platform}/start")
+    def china_oauth_start(platform: str, request: Request) -> RedirectResponse:
+        redirect_uri = str(request.url_for("china_oauth_callback", platform=platform.lower()))
+        try:
+            auth_url, _ = connection_manager.build_china_oauth_start_url(platform, redirect_uri)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return RedirectResponse(url=auth_url, status_code=307)
+
+    @application.get("/auth/china/{platform}/callback", name="china_oauth_callback")
+    def china_oauth_callback(platform: str, code: str, state: str) -> dict[str, Any]:
+        try:
+            conn = connection_manager.exchange_china_oauth_code(platform=platform, code=code, state=state)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"status": "connected", "platform": conn["platform"], "expires_at": conn["expires_at"]}
 
     return application
 

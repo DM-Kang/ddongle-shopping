@@ -26,9 +26,96 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
     marketplace = MarketplaceType.COUPANG
     WING_BASE_URL = "https://api-gateway.coupang.com"
     CREATE_PRODUCT_PATH = "/v2/providers/seller_api/apis/api/v1/marketplace/seller-products"
+    OUTBOUND_CENTERS_PATH = "/v2/providers/openapi/apis/api/v4/vendors/{vendor_id}/outboundShippingCenters"
+    RETURN_CENTERS_PATH = "/v2/providers/openapi/apis/api/v4/vendors/{vendor_id}/returnShippingCenters"
 
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(self, settings: Settings | None = None, repo: Any | None = None) -> None:
         self.settings = settings or get_settings()
+        self.repo = repo
+
+    def _resolve_credentials(self) -> tuple[str, str, str]:
+        if self.repo:
+            conn = self.repo.get_platform_connection(self.marketplace.value, include_secrets=True)
+            if conn:
+                creds = conn.get("credentials", {})
+                vid = creds.get("vendor_id") or self.settings.coupang_vendor_id
+                ak = creds.get("access_key") or self.settings.coupang_access_key
+                sk = creds.get("secret_key") or self.settings.coupang_secret_key
+                return vid, ak, sk
+        return (
+            self.settings.coupang_vendor_id,
+            self.settings.coupang_access_key,
+            self.settings.coupang_secret_key,
+        )
+
+    def test_connection_and_sync_centers(
+        self,
+        vendor_id: str | None = None,
+        access_key: str | None = None,
+        secret_key: str | None = None,
+        live_request: bool = False,
+    ) -> dict[str, Any]:
+        """Verify Coupang Wing HMAC auth and sync outbound/return shipping center IDs."""
+        r_vid, r_ak, r_sk = self._resolve_credentials()
+        vid = vendor_id or r_vid
+        ak = access_key or r_ak
+        sk = secret_key or r_sk
+        if not (vid and ak and sk):
+            raise ValueError("쿠팡 Vendor ID, Access Key, Secret Key가 모두 필요합니다.")
+
+        out_path = self.OUTBOUND_CENTERS_PATH.format(vendor_id=vid)
+        ret_path = self.RETURN_CENTERS_PATH.format(vendor_id=vid)
+        out_auth = self.generate_hmac_authorization("GET", out_path, "", ak, sk)
+        ret_auth = self.generate_hmac_authorization("GET", ret_path, "", ak, sk)
+
+        if live_request and not self.settings.dry_run:
+            out_resp = httpx.get(
+                f"{self.WING_BASE_URL}{out_path}",
+                headers={"Authorization": out_auth},
+                timeout=10.0,
+            )
+            out_resp.raise_for_status()
+            ret_resp = httpx.get(
+                f"{self.WING_BASE_URL}{ret_path}",
+                headers={"Authorization": ret_auth},
+                timeout=10.0,
+            )
+            ret_resp.raise_for_status()
+            outbound_centers = out_resp.json().get("data", {}).get("content", [])
+            return_centers = ret_resp.json().get("data", {}).get("content", [])
+            dry_run = False
+        else:
+            outbound_centers = [
+                {"outboundShippingPlaceCode": 10001234, "shippingPlaceName": "기본 해외/국내 출고지 (Dry-Run)"}
+            ]
+            return_centers = [
+                {"returnCenterCode": 20005678, "shippingPlaceName": "기본 반품지 (Dry-Run)"}
+            ]
+            dry_run = True
+
+        metadata = {
+            "vendor_id": vid,
+            "outbound_centers": outbound_centers,
+            "return_centers": return_centers,
+            "dry_run": dry_run,
+        }
+        if self.repo:
+            self.repo.upsert_platform_connection(
+                platform=self.marketplace.value,
+                auth_mode="hmac_sha256",
+                status="CONNECTED",
+                credentials={"vendor_id": vid, "access_key": ak, "secret_key": sk},
+                metadata=metadata,
+            )
+
+        return {
+            "platform": self.marketplace.value,
+            "status": "CONNECTED",
+            "auth_mode": "hmac_sha256",
+            "dry_run": dry_run,
+            "outbound_centers": outbound_centers,
+            "return_centers": return_centers,
+        }
 
     @staticmethod
     def generate_hmac_authorization(

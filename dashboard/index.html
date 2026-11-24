@@ -87,9 +87,11 @@
       font-size: 11px;
       font-weight: 700;
     }
-    .PASS, .APPROVED, .SYNCED, .DOMESTIC_DISPATCHED { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
-    .REVIEW, .PENDING_REVIEW, .NEW, .PCCC_VERIFIED, .CHINA_PURCHASED, .FORWARDER_SUBMITTED, .CUSTOMS_CLEARED { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
-    .BLOCK, .REJECTED, .FAILED, .HOLD_INVALID_PCCC, .HOLD_OUT_OF_STOCK, .HOLD_NEGATIVE_MARGIN, .HOLD_APPROVAL_REQUIRED { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+    .PASS, .APPROVED, .SYNCED, .DOMESTIC_DISPATCHED, .CONNECTED { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
+    .REVIEW, .PENDING_REVIEW, .NEW, .PCCC_VERIFIED, .CHINA_PURCHASED, .FORWARDER_SUBMITTED, .CUSTOMS_CLEARED, .CONFIGURED { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+    .BLOCK, .REJECTED, .FAILED, .HOLD_INVALID_PCCC, .HOLD_OUT_OF_STOCK, .HOLD_NEGATIVE_MARGIN, .HOLD_APPROVAL_REQUIRED, .DISCONNECTED, .EXPIRED, .ERROR { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+    .conn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+    .conn-meta { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 12px; color: #cbd5e1; margin-top: 10px; }
     .detail-box {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -115,12 +117,20 @@
   <header>
     <div>
       <h1>ddongle-shopping 검수 대시보드</h1>
-      <span>중국 소싱 · 컴플라이언스 가드레일 · 마진 시뮬레이션 · 네이버/쿠팡 등록</span>
+      <span>중국 소싱 · 컴플라이언스 가드레일 · 마진 시뮬레이션 · 네이버/쿠팡 등록 · 연동 관리</span>
     </div>
-    <button class="btn-ghost" onclick="refreshAll()">새로고침</button>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <span id="global-mode-badge" class="badge CONFIGURED">DRY-RUN</span>
+      <div class="mode-tabs">
+        <button id="nav-ops" class="mode-tab active" onclick="setMainView('operations')">운영 파이프라인</button>
+        <button id="nav-conn" class="mode-tab" onclick="setMainView('connections')">스토어/플랫폼 연동 관리</button>
+      </div>
+      <button class="btn-ghost" onclick="refreshAll()">새로고침</button>
+    </div>
   </header>
 
   <main>
+    <div id="view-operations" style="display:grid;gap:20px;">
     <section class="kpi-grid">
       <div class="card"><div class="kpi-label">검수 대기</div><div class="kpi-val" id="kpi-pending">0</div></div>
       <div class="card"><div class="kpi-label">승인 완료</div><div class="kpi-val" id="kpi-approved">0</div></div>
@@ -277,20 +287,43 @@
       </table>
       <pre id="order-timeline" style="display:none;margin-top:14px;height:240px;"></pre>
     </section>
+    </div>
+
+    <div id="view-connections" style="display:none;gap:20px;">
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div>
+            <h2 style="margin:0;font-size:16px;">실전 운영 안전 스위치 (Dry-Run / Live) & 서버 공인 IP</h2>
+            <span style="color:var(--muted);font-size:12px;">연동 테스트(`CONNECTED`) 및 마켓 Live 활성화 후에만 실전 모드로 전환할 수 있습니다.</span>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+            <button class="btn-ghost" onclick="lookupEgressIp()">서버 공인 IP 확인 (화이트리스트용)</button>
+            <button id="btn-toggle-dryrun" class="btn-primary" onclick="toggleGlobalDryRun()">실전(Live) 모드로 전환</button>
+          </div>
+        </div>
+        <div id="conn-banner" class="status-banner"></div>
+      </section>
+
+      <section class="conn-grid" id="connections-grid"></section>
+    </div>
   </main>
 
   <script>
     async function refreshAll() {
-      const [summaryRes, productsRes, ordersRes] = await Promise.all([
+      const [summaryRes, productsRes, ordersRes, connRes] = await Promise.all([
         fetch('/api/dashboard/summary'),
         fetch('/api/products'),
-        fetch('/api/orders')
+        fetch('/api/orders'),
+        fetch('/api/connections')
       ]);
       const summary = await summaryRes.json();
       document.getElementById('kpi-pending').textContent = summary.pending_review;
       document.getElementById('kpi-approved').textContent = summary.approved;
       document.getElementById('kpi-blocked').textContent = summary.compliance_blocked;
       document.getElementById('kpi-synced').textContent = summary.marketplace_synced;
+
+      const connPayload = await connRes.json();
+      renderConnections(connPayload);
 
       const products = await productsRes.json();
       const tbody = document.getElementById('product-rows');
@@ -536,6 +569,196 @@
         events: orderObj.events
       }, null, 2);
       box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function setMainView(view) {
+      const isOps = view === 'operations';
+      document.getElementById('view-operations').style.display = isOps ? 'grid' : 'none';
+      document.getElementById('view-connections').style.display = isOps ? 'none' : 'grid';
+      document.getElementById('nav-ops').classList.toggle('active', isOps);
+      document.getElementById('nav-conn').classList.toggle('active', !isOps);
+    }
+
+    function showConnBanner(msg) {
+      const el = document.getElementById('conn-banner');
+      el.textContent = msg;
+      el.style.display = 'block';
+    }
+
+    function renderConnections(payload) {
+      window._globalDryRun = payload.global_dry_run;
+      const badge = document.getElementById('global-mode-badge');
+      badge.textContent = payload.global_dry_run ? 'DRY-RUN (안전 시뮬레이션)' : 'LIVE (실전 연동)';
+      badge.className = `badge ${payload.global_dry_run ? 'CONFIGURED' : 'CONNECTED'}`;
+      const modeBtn = document.getElementById('btn-toggle-dryrun');
+      if (modeBtn) {
+        modeBtn.textContent = payload.global_dry_run ? '실전(Live) 모드로 전환' : 'Dry-Run 모드로 복귀';
+        modeBtn.className = payload.global_dry_run ? 'btn-primary' : 'btn-danger';
+      }
+
+      const grid = document.getElementById('connections-grid');
+      grid.innerHTML = '';
+      for (const c of payload.connections) {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const liveLabel = c.live_enabled ? 'Live ON (끄기)' : 'Live OFF (켜기)';
+        const liveBtnCls = c.live_enabled ? 'btn-ok' : 'btn-ghost';
+        const maskedKeys = Object.entries(c.masked_credentials || {}).map(([k, v]) => `${k}: ${v}`).join(' | ') || '등록된 키 없음';
+        let fieldsHtml = '';
+        let actionHtml = '';
+
+        if (c.platform === 'NAVER') {
+          fieldsHtml = `
+            <div class="field"><label>Naver Client ID</label><input id="cred-NAVER-client_id" type="text" placeholder="커머스 API Client ID" /></div>
+            <div class="field"><label>Naver Client Secret (bcrypt salt)</label><input id="cred-NAVER-client_secret" type="password" placeholder="$2a$04$..." /></div>
+          `;
+          actionHtml = `
+            <button class="btn-primary" onclick="saveAndTestNaver()">키 저장 & bcrypt 연결 테스트</button>
+            <a href="/auth/naver/start" target="_blank"><button type="button" class="btn-ghost">OAuth 동의창 연결</button></a>
+          `;
+        } else if (c.platform === 'COUPANG') {
+          fieldsHtml = `
+            <div class="field"><label>Vendor ID</label><input id="cred-COUPANG-vendor_id" type="text" placeholder="예: A00123456" /></div>
+            <div class="field"><label>Access Key</label><input id="cred-COUPANG-access_key" type="text" placeholder="Coupang Access Key" /></div>
+            <div class="field"><label>Secret Key</label><input id="cred-COUPANG-secret_key" type="password" placeholder="Coupang Secret Key" /></div>
+          `;
+          actionHtml = `
+            <button class="btn-primary" onclick="saveAndTestCoupang()">키 저장 & 출고지/반품지 동기화</button>
+          `;
+        } else {
+          fieldsHtml = `
+            <div class="field"><label>App Key (OAuth)</label><input id="cred-${c.platform}-app_key" type="text" placeholder="${c.platform} App Key" /></div>
+            <div class="field"><label>App Secret (OAuth)</label><input id="cred-${c.platform}-app_secret" type="password" placeholder="${c.platform} App Secret" /></div>
+            <div class="field"><label>중계 API 키 또는 브라우저 세션 쿠키 (암호화 보관)</label><input id="cred-${c.platform}-session_cookie" type="password" placeholder="중계 API 키 또는 cookie 문자열" /></div>
+          `;
+          actionHtml = `
+            <button class="btn-primary" onclick='saveAndTestChina(${JSON.stringify(c.platform)})'>키/세션 저장 & 테스트</button>
+            <a href="/auth/china/${c.platform.toLowerCase()}/start" target="_blank"><button type="button" class="btn-ghost">OAuth 2.0 연결</button></a>
+          `;
+        }
+
+        const metaPreview = Object.keys(c.metadata || {}).length
+          ? `<div class="conn-meta"><strong>연동 상세:</strong> <code>${JSON.stringify(c.metadata)}</code></div>`
+          : '';
+
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <div>
+              <strong style="font-size:16px;">${c.label}</strong>
+              <div style="font-size:12px;color:var(--muted);">인증방식: ${c.auth_mode} | ${maskedKeys}</div>
+            </div>
+            <span class="badge ${c.status}">${c.status}</span>
+          </div>
+          <div style="display:grid;gap:10px;margin-bottom:12px;">${fieldsHtml}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            ${actionHtml}
+            <button class="${liveBtnCls}" onclick='togglePlatformLive(${JSON.stringify(c.platform)}, ${!c.live_enabled})'>${liveLabel}</button>
+          </div>
+          ${metaPreview}
+        `;
+        grid.appendChild(card);
+      }
+    }
+
+    async function saveAndTestNaver() {
+      const client_id = document.getElementById('cred-NAVER-client_id').value.trim();
+      const client_secret = document.getElementById('cred-NAVER-client_secret').value.trim();
+      if (client_id || client_secret) {
+        await fetch('/api/connections/NAVER/credentials', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({auth_mode: 'client_credentials_bcrypt', credentials: {client_id, client_secret}})
+        });
+      }
+      const res = await fetch('/api/connections/NAVER/test', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({live_request: !window._globalDryRun})
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || '네이버 연결 실패'); return; }
+      showConnBanner(`[네이버 연결 성공] 인증방식: ${data.auth_mode} | 카테고리 수: ${data.category_count}`);
+      await refreshAll();
+    }
+
+    async function saveAndTestCoupang() {
+      const vendor_id = document.getElementById('cred-COUPANG-vendor_id').value.trim();
+      const access_key = document.getElementById('cred-COUPANG-access_key').value.trim();
+      const secret_key = document.getElementById('cred-COUPANG-secret_key').value.trim();
+      if (vendor_id || access_key || secret_key) {
+        await fetch('/api/connections/COUPANG/credentials', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({auth_mode: 'hmac_sha256', credentials: {vendor_id, access_key, secret_key}})
+        });
+      }
+      const res = await fetch('/api/connections/COUPANG/test', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({live_request: !window._globalDryRun})
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || '쿠팡 연결 실패'); return; }
+      showConnBanner(`[쿠팡 연결 성공] 출고지 ${data.outbound_centers.length}건 · 반품지 ${data.return_centers.length}건 동기화 완료`);
+      await refreshAll();
+    }
+
+    async function saveAndTestChina(platform) {
+      const app_key = document.getElementById(`cred-${platform}-app_key`).value.trim();
+      const app_secret = document.getElementById(`cred-${platform}-app_secret`).value.trim();
+      const session_cookie = document.getElementById(`cred-${platform}-session_cookie`).value.trim();
+      const auth_mode = session_cookie ? 'relay_or_cookie' : 'oauth2';
+      if (app_key || app_secret || session_cookie) {
+        await fetch(`/api/connections/${platform}/credentials`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({auth_mode, credentials: {app_key, app_secret, session_cookie}})
+        });
+      }
+      const res = await fetch(`/api/connections/${platform}/test`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({live_request: !window._globalDryRun})
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || `${platform} 연결 실패`); return; }
+      showConnBanner(`[${platform} 연결 성공] 상태: ${data.status}`);
+      await refreshAll();
+    }
+
+    async function togglePlatformLive(platform, nextLive) {
+      const res = await fetch(`/api/connections/${platform}/toggle-live`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({live_enabled: nextLive})
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || 'Live 전환 실패'); return; }
+      showConnBanner(`[${platform}] Live 실행 상태: ${data.live_enabled ? 'ON' : 'OFF'}`);
+      await refreshAll();
+    }
+
+    async function toggleGlobalDryRun() {
+      const nextDryRun = !window._globalDryRun;
+      const res = await fetch('/api/settings/mode', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({dry_run: nextDryRun})
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || '모드 전환 실패'); return; }
+      showConnBanner(data.global_dry_run ? '전역 모드가 DRY-RUN(시뮬레이션)으로 전환되었습니다.' : '전역 모드가 LIVE(실전)로 전환되었습니다.');
+      await refreshAll();
+    }
+
+    async function lookupEgressIp() {
+      const res = await fetch('/api/connections/egress-ip');
+      const data = await res.json();
+      if (data.ip) {
+        showConnBanner(`현재 서버 공인 IP: ${data.ip} (네이버 커머스 API / 쿠팡 윙 IP 화이트리스트에 등록하세요)`);
+      } else {
+        showConnBanner(`공인 IP 조회 실패 (${data.source})`);
+      }
     }
 
     refreshAll();

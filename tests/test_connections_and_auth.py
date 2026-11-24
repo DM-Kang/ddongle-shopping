@@ -1,0 +1,119 @@
+"""Tests for platform connections, Naver bcrypt, Coupang center sync, China OAuth, and Live switch."""
+
+from pathlib import Path
+import tempfile
+import unittest
+
+import bcrypt
+from fastapi.testclient import TestClient
+
+from services.api.main import create_app
+from services.marketplaces.naver import NaverSmartStoreAdapter
+from shared.config import Settings
+from shared.storage import ProductRepository
+
+
+class ConnectionsAndAuthTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.settings = Settings(ddongle_home=Path(self.tmpdir.name), dry_run=True)
+        self.repo = ProductRepository(settings=self.settings)
+        self.app = create_app(settings=self.settings, repo=self.repo)
+        self.client = TestClient(self.app)
+
+    def tearDown(self) -> None:
+        self.tmpdir.cleanup()
+
+    def test_naver_bcrypt_signature_and_connection_test(self) -> None:
+        salt = bcrypt.gensalt(rounds=4).decode("utf-8")
+        sign, ts = NaverSmartStoreAdapter.generate_client_secret_sign("naver_cid_1", salt, 1700000000000)
+        self.assertTrue(len(sign) > 10)
+        self.assertEqual(ts, 1700000000000)
+
+        save_res = self.client.post(
+            "/api/connections/NAVER/credentials",
+            json={
+                "auth_mode": "client_credentials_bcrypt",
+                "credentials": {"client_id": "naver_cid_1", "client_secret": salt},
+            },
+        )
+        self.assertEqual(save_res.status_code, 200)
+
+        test_res = self.client.post("/api/connections/NAVER/test", json={"live_request": False})
+        self.assertEqual(test_res.status_code, 200)
+        body = test_res.json()
+        self.assertEqual(body["status"], "CONNECTED")
+        self.assertTrue(body["signature_generated"])
+
+        # Secrets must remain masked in GET /api/connections.
+        conns = self.client.get("/api/connections").json()["connections"]
+        naver_conn = next(c for c in conns if c["platform"] == "NAVER")
+        self.assertEqual(naver_conn["status"], "CONNECTED")
+        self.assertNotIn(salt, str(naver_conn))
+
+    def test_coupang_center_sync_and_china_oauth_and_safety_switch(self) -> None:
+        # 1. Global Live mode cannot be turned on before a verified marketplace enables Live.
+        fail_live = self.client.post("/api/settings/mode", json={"dry_run": False})
+        self.assertEqual(fail_live.status_code, 400)
+
+        fail_toggle = self.client.post(
+            "/api/connections/COUPANG/toggle-live",
+            json={"live_enabled": True},
+        )
+        self.assertEqual(fail_toggle.status_code, 400)
+
+        # 2. Save Coupang keys and sync outbound/return centers.
+        self.client.post(
+            "/api/connections/COUPANG/credentials",
+            json={
+                "auth_mode": "hmac_sha256",
+                "credentials": {
+                    "vendor_id": "A00999999",
+                    "access_key": "cp_access_1234",
+                    "secret_key": "cp_secret_5678",
+                },
+            },
+        )
+        cp_test = self.client.post("/api/connections/COUPANG/test", json={"live_request": False})
+        self.assertEqual(cp_test.status_code, 200)
+        self.assertEqual(cp_test.json()["status"], "CONNECTED")
+        self.assertGreaterEqual(len(cp_test.json()["outbound_centers"]), 1)
+        self.assertGreaterEqual(len(cp_test.json()["return_centers"]), 1)
+
+        # 3. Enable Live for Coupang, then switch global mode to Live.
+        toggled = self.client.post(
+            "/api/connections/COUPANG/toggle-live",
+            json={"live_enabled": True},
+        )
+        self.assertEqual(toggled.status_code, 200)
+        self.assertTrue(toggled.json()["live_enabled"])
+
+        live_on = self.client.post("/api/settings/mode", json={"dry_run": False})
+        self.assertEqual(live_on.status_code, 200)
+        self.assertFalse(live_on.json()["global_dry_run"])
+
+        # Switch back to dry-run for safety.
+        self.client.post("/api/settings/mode", json={"dry_run": True})
+
+        # 4. China OAuth 2.0 callback (1688) & encrypted relay/session cookie (TAOBAO).
+        cb = self.client.get("/auth/china/1688/callback?code=ali_code_1&state=1688:xyz")
+        self.assertEqual(cb.status_code, 200)
+        self.assertEqual(cb.json()["status"], "connected")
+
+        tb_save = self.client.post(
+            "/api/connections/TAOBAO/credentials",
+            json={
+                "auth_mode": "relay_or_cookie",
+                "credentials": {"session_cookie": "cookie2=secret_val_999; _tb_token_=abc"},
+            },
+        )
+        self.assertEqual(tb_save.status_code, 200)
+        self.assertEqual(tb_save.json()["status"], "CONNECTED")
+
+        dash = self.client.get("/")
+        self.assertIn("view-connections", dash.text)
+        self.assertIn("스토어/플랫폼 연동 관리", dash.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

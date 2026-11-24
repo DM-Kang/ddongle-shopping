@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import datetime, timedelta, timezone
+import time
 from typing import Any
 from urllib.parse import urlencode
 from uuid import uuid4
 
+import bcrypt
 import httpx
 
 from services.marketplaces.base import BaseMarketplaceAdapter, CategoryMatcher, ProductNoticeBuilder
@@ -25,6 +28,8 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
     """Handles Naver OAuth tokens (matching smartstore-oauth-sample) and product listing."""
 
     marketplace = MarketplaceType.NAVER
+    COMMERCE_TOKEN_URL = "https://api.commerce.naver.com/external/v1/oauth2/token"
+    COMMERCE_CATEGORIES_URL = "https://api.commerce.naver.com/external/v1/categories"
     COMMERCE_PRODUCTS_URL = "https://api.commerce.naver.com/external/v2/products"
 
     def __init__(
@@ -34,6 +39,127 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
     ) -> None:
         self.settings = settings or get_settings()
         self.repo = repo
+
+    @staticmethod
+    def generate_client_secret_sign(
+        client_id: str,
+        client_secret: str,
+        timestamp_ms: int | None = None,
+    ) -> tuple[str, int]:
+        """Generate Naver Commerce API bcrypt client_secret_sign and millisecond timestamp."""
+        ts = timestamp_ms if timestamp_ms is not None else int(time.time() * 1000)
+        password = f"{client_id}_{ts}".encode("utf-8")
+        try:
+            hashed = bcrypt.hashpw(password, client_secret.encode("utf-8"))
+        except ValueError as exc:
+            raise ValueError(
+                "네이버 커머스 API client_secret은 유효한 bcrypt salt 형식($2a$/$2b$...)이어야 합니다."
+            ) from exc
+        return base64.b64encode(hashed).decode("utf-8"), ts
+
+    def _resolve_credentials(self) -> tuple[str, str]:
+        if self.repo:
+            conn = self.repo.get_platform_connection(self.marketplace.value, include_secrets=True)
+            if conn:
+                creds = conn.get("credentials", {})
+                cid = creds.get("client_id") or self.settings.naver_client_id
+                csec = creds.get("client_secret") or self.settings.naver_client_secret
+                return cid, csec
+        return self.settings.naver_client_id, self.settings.naver_client_secret
+
+    def issue_commerce_token(
+        self,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        live_request: bool = False,
+    ) -> dict[str, Any]:
+        """Issue Naver Commerce API token via client_credentials + bcrypt signature."""
+        cid, csec = client_id or "", client_secret or ""
+        if not cid or not csec:
+            stored_id, stored_sec = self._resolve_credentials()
+            cid = cid or stored_id
+            csec = csec or stored_sec
+
+        if not cid or not csec:
+            raise ValueError("네이버 Client ID와 Client Secret이 설정되지 않았습니다.")
+
+        sign_preview = ""
+        if csec.startswith("$2"):
+            sign_preview, ts = self.generate_client_secret_sign(cid, csec)
+        elif live_request:
+            sign_preview, ts = self.generate_client_secret_sign(cid, csec)
+        else:
+            ts = int(time.time() * 1000)
+            sign_preview = "dry_run_bcrypt_signature"
+
+        if live_request and not self.settings.dry_run:
+            resp = httpx.post(
+                self.COMMERCE_TOKEN_URL,
+                data={
+                    "client_id": cid,
+                    "timestamp": str(ts),
+                    "client_secret_sign": sign_preview,
+                    "grant_type": "client_credentials",
+                    "type": "SELF",
+                },
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=10.0,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+            access_token = payload["access_token"]
+            expires_in = int(payload.get("expires_in", 10800))
+            dry_run = False
+        else:
+            access_token = f"dry_commerce_token_{uuid4().hex[:10]}"
+            expires_in = 10800
+            dry_run = True
+
+        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=expires_in)).isoformat()
+        if self.repo:
+            self.repo.upsert_seller_token(
+                seller_id="default",
+                marketplace=self.marketplace.value,
+                access_token=access_token,
+                refresh_token="",
+                expires_at=expires_at,
+            )
+            self.repo.upsert_platform_connection(
+                platform=self.marketplace.value,
+                auth_mode="client_credentials_bcrypt",
+                status="CONNECTED",
+                credentials={"client_id": cid, "client_secret": csec},
+                metadata={"token_type": "SELF", "dry_run": dry_run},
+                expires_at=expires_at,
+            )
+
+        return {
+            "platform": self.marketplace.value,
+            "status": "CONNECTED",
+            "auth_mode": "client_credentials_bcrypt",
+            "expires_at": expires_at,
+            "dry_run": dry_run,
+            "signature_generated": bool(sign_preview),
+        }
+
+    def test_connection(self, live_request: bool = False) -> dict[str, Any]:
+        """Validate Naver Commerce API credentials and query categories/store info."""
+        token_info = self.issue_commerce_token(live_request=live_request)
+        if not token_info["dry_run"] and self.repo:
+            token_rec = self.repo.get_seller_token("default", self.marketplace.value)
+            if token_rec:
+                resp = httpx.get(
+                    self.COMMERCE_CATEGORIES_URL,
+                    headers={"Authorization": f"Bearer {token_rec['access_token']}"},
+                    timeout=10.0,
+                )
+                resp.raise_for_status()
+                categories = resp.json()
+                token_info["category_count"] = len(categories) if isinstance(categories, list) else 0
+        else:
+            token_info["category_count"] = 4
+            token_info["store_name"] = "뚱글쇼핑 스마트스토어 (Dry-Run)"
+        return token_info
 
     def build_oauth_start_url(self, seller_id: str | None = None) -> tuple[str, str]:
         """Build the Naver OAuth consent redirect URL with CSRF state."""
