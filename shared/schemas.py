@@ -1,0 +1,279 @@
+"""Canonical domain schemas shared across sourcing, compliance, pricing, localization, and marketplaces."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any
+from uuid import uuid4
+
+from pydantic import BaseModel, Field
+
+
+def utc_now() -> datetime:
+    """Return current UTC timestamp."""
+    return datetime.now(timezone.utc)
+
+
+def new_id(prefix: str) -> str:
+    """Generate a prefixed short UUID identifier."""
+    return f"{prefix}_{uuid4().hex[:12]}"
+
+
+class ChinaPlatform(str, Enum):
+    """Supported Chinese sourcing marketplaces."""
+
+    ALI_1688 = "1688"
+    TAOBAO = "taobao"
+    TMALL = "tmall"
+    ALIEXPRESS = "aliexpress"
+    PINDUODUO = "pinduoduo"
+
+
+class BusinessModel(str, Enum):
+    """Import and fulfillment model affecting customs and KC compliance."""
+
+    BUYING_AGENCY = "buying_agency"
+    BULK_IMPORT = "bulk_import"
+
+
+class ComplianceStatus(str, Enum):
+    """Outcome of automated legal/platform risk checks."""
+
+    PASS = "PASS"
+    REVIEW = "REVIEW"
+    BLOCK = "BLOCK"
+
+
+class ReviewStatus(str, Enum):
+    """Human-in-the-loop approval state before marketplace publishing."""
+
+    DRAFT = "DRAFT"
+    PENDING_REVIEW = "PENDING_REVIEW"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+
+
+class MarketplaceType(str, Enum):
+    """Supported Korean sales channels."""
+
+    NAVER = "NAVER"
+    COUPANG = "COUPANG"
+
+
+class ListingStatus(str, Enum):
+    """Marketplace listing synchronization state."""
+
+    PENDING = "PENDING"
+    SYNCED = "SYNCED"
+    FAILED = "FAILED"
+    OUT_OF_STOCK = "OUT_OF_STOCK"
+
+
+class DomesticKeywordMetric(BaseModel):
+    """Korean market keyword demand and competition signal."""
+
+    keyword: str
+    monthly_search_volume: int = Field(ge=0)
+    competing_products: int = Field(ge=0)
+    avg_price_krw: int = Field(default=0, ge=0)
+    trend_growth_pct: float = 0.0
+    competition_ratio: float = 0.0
+    opportunity_score: float = 0.0
+    source: str = "heuristic"
+
+
+class SellerReliability(BaseModel):
+    """Supplier trustworthiness breakdown from a Chinese platform."""
+
+    seller_name: str
+    years_active: float = 1.0
+    repeat_purchase_rate: float = Field(default=0.2, ge=0.0, le=1.0)
+    ship_48h_rate: float = Field(default=0.9, ge=0.0, le=1.0)
+    rating: float = Field(default=4.7, ge=0.0, le=5.0)
+    score: float = Field(default=0.0, ge=0.0, le=100.0)
+    grade: str = "B"
+
+
+class SourceOption(BaseModel):
+    """Raw SKU option from a Chinese supplier."""
+
+    sku_id: str
+    raw_name: str
+    price_cny: float = Field(gt=0)
+    stock: int = Field(default=100, ge=0)
+    image_url: str = ""
+
+
+class SourcingCandidate(BaseModel):
+    """Normalized product candidate collected from a Chinese marketplace."""
+
+    candidate_id: str = Field(default_factory=lambda: new_id("src"))
+    platform: ChinaPlatform
+    source_item_id: str
+    source_url: str
+    raw_title: str
+    raw_description: str = ""
+    category_hint: str = ""
+    base_price_cny: float = Field(gt=0)
+    domestic_shipping_cny: float = Field(default=0.0, ge=0)
+    actual_weight_kg: float = Field(default=0.5, gt=0)
+    dimensions_cm: tuple[float, float, float] = (20.0, 15.0, 10.0)
+    image_urls: list[str] = Field(default_factory=list)
+    ocr_texts: list[str] = Field(default_factory=list)
+    options: list[SourceOption] = Field(default_factory=list)
+    seller: SellerReliability
+    raw_snapshot: dict[str, Any] = Field(default_factory=dict)
+    collected_at: datetime = Field(default_factory=utc_now)
+
+
+class ComplianceIssue(BaseModel):
+    """Single compliance finding (IP, KC, customs, or forbidden word)."""
+
+    category: str  # IP_TRADEMARK | KC_CERT | CUSTOMS | FORBIDDEN_WORD
+    severity: ComplianceStatus
+    code: str
+    matched_term: str
+    message: str
+    suggestion: str = ""
+
+
+class ComplianceReport(BaseModel):
+    """Aggregated compliance gate result for a product candidate."""
+
+    status: ComplianceStatus
+    kc_required: bool = False
+    buying_agency_exempt_possible: bool = False
+    purified_text: str = ""
+    issues: list[ComplianceIssue] = Field(default_factory=list)
+    checked_at: datetime = Field(default_factory=utc_now)
+
+
+class PricingBreakdown(BaseModel):
+    """Unit economics and recommended KRW selling price breakdown."""
+
+    business_model: BusinessModel
+    marketplace: MarketplaceType
+    exchange_rate_cny_krw: float
+    cny_per_usd: float
+    source_cost_krw: int
+    cn_shipping_krw: int
+    billable_weight_kg: float
+    intl_shipping_krw: int
+    customs_duty_krw: int
+    vat_krw: int
+    is_duty_exempt: bool
+    marketplace_fee_rate: float
+    marketplace_fee_krw: int
+    cs_reserve_krw: int
+    breakeven_price_krw: int
+    recommended_price_krw: int
+    estimated_net_profit_krw: int
+    estimated_margin_rate: float
+    option_prices_krw: dict[str, int] = Field(default_factory=dict)
+    option_guardrail_warnings: list[str] = Field(default_factory=list)
+
+
+class LocalizedOption(BaseModel):
+    """Normalized Korean option mapped from a raw Chinese SKU."""
+
+    sku_id: str
+    raw_name: str
+    korean_name: str
+    price_cny: float
+    price_krw: int = 0
+    stock: int = 0
+    in_stock: bool = True
+
+
+class ImageTranslationPlan(BaseModel):
+    """Plan/result for OCR extraction, inpainting, and Korean rendering."""
+
+    source_image_url: str
+    output_image_path: str = ""
+    detected_texts: list[str] = Field(default_factory=list)
+    translated_texts: list[str] = Field(default_factory=list)
+    watermark_cleaned: bool = False
+
+
+class LocalizedContent(BaseModel):
+    """Korean SEO titles, normalized options, translated images, and detail page."""
+
+    naver_title: str
+    coupang_title: str
+    summary_selling_points: list[str] = Field(default_factory=list)
+    normalized_options: list[LocalizedOption] = Field(default_factory=list)
+    thumbnail_path: str = ""
+    image_translations: list[ImageTranslationPlan] = Field(default_factory=list)
+    detail_page_html: str = ""
+    detail_page_image_path: str = ""
+
+
+class CanonicalProduct(BaseModel):
+    """Single source-of-truth internal product model ready for review and publishing."""
+
+    product_id: str = Field(default_factory=lambda: new_id("prd"))
+    candidate: SourcingCandidate
+    business_model: BusinessModel = BusinessModel.BUYING_AGENCY
+    compliance: ComplianceReport
+    pricing_by_market: dict[str, PricingBreakdown] = Field(default_factory=dict)
+    localization: LocalizedContent
+    matched_categories: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    product_notice: dict[str, str] = Field(default_factory=dict)
+    review_status: ReviewStatus = ReviewStatus.PENDING_REVIEW
+    reviewer_note: str = ""
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class MarketplacePublishResult(BaseModel):
+    """Result of publishing or updating a canonical product on a Korean marketplace."""
+
+    listing_id: str = Field(default_factory=lambda: new_id("lst"))
+    product_id: str
+    marketplace: MarketplaceType
+    marketplace_product_id: str = ""
+    category_id: str = ""
+    status: ListingStatus
+    dry_run: bool = True
+    payload: dict[str, Any] = Field(default_factory=dict)
+    error_message: str = ""
+    synced_at: datetime = Field(default_factory=utc_now)
+
+
+class SyncCheckResult(BaseModel):
+    """Result of checking source URL price/stock changes."""
+
+    product_id: str
+    source_url: str
+    previous_price_cny: float
+    current_price_cny: float
+    price_change_pct: float
+    in_stock: bool
+    action_taken: str  # NONE | MARK_OUT_OF_STOCK | REPRICE_REQUIRED
+    checked_at: datetime = Field(default_factory=utc_now)
+
+
+class PCCCValidationResult(BaseModel):
+    """Korean Personal Customs Clearance Code (개인통관고유부호) verification."""
+
+    pccc: str
+    recipient_name: str
+    valid_format: bool
+    verified_with_unipass: bool
+    message: str
+
+
+class OrderRecord(BaseModel):
+    """Normalized order collected from a Korean marketplace."""
+
+    order_id: str
+    marketplace: MarketplaceType
+    marketplace_product_id: str
+    buyer_name: str
+    pccc: str = ""
+    quantity: int = 1
+    paid_amount_krw: int = 0
+    fulfillment_status: str = "NEW"
+    tracking_number: str = ""
+    created_at: datetime = Field(default_factory=utc_now)

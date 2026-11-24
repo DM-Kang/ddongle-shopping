@@ -1,0 +1,241 @@
+"""FastAPI application exposing pipeline, review queue, publishing, OAuth, and sync APIs."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import HTMLResponse, RedirectResponse
+from pydantic import BaseModel, Field
+
+from services.api.pipeline import SourcingPipelineOrchestrator
+from services.marketplaces.coupang import CoupangWingAdapter
+from services.marketplaces.naver import NaverSmartStoreAdapter
+from services.sourcing.demand import DemandAnalyzer
+from services.sync.monitor import SyncService
+from shared.config import Settings, get_settings
+from shared.schemas import (
+    BusinessModel,
+    ComplianceStatus,
+    MarketplaceType,
+    ReviewStatus,
+)
+from shared.storage import ProductRepository
+
+_DASHBOARD_PATH = Path(__file__).resolve().parents[2] / "dashboard" / "index.html"
+
+
+class DiscoverRequest(BaseModel):
+    """Request body for Korean demand + Chinese sourcing candidate discovery."""
+
+    keywords: list[str] = Field(min_length=1)
+
+
+class ProcessUrlRequest(BaseModel):
+    """Request body for running the automated sourcing-to-localization pipeline."""
+
+    source_url: str
+    business_model: BusinessModel = BusinessModel.BUYING_AGENCY
+    target_margin_rate: float = Field(default=0.30, ge=0.05, le=0.80)
+    target_markets: list[MarketplaceType] = Field(
+        default_factory=lambda: [MarketplaceType.NAVER, MarketplaceType.COUPANG]
+    )
+    raw_title_override: str | None = None
+    base_price_cny_override: float | None = Field(default=None, gt=0)
+
+
+class ReviewDecisionRequest(BaseModel):
+    """Human-in-the-loop review approval or rejection payload."""
+
+    decision: ReviewStatus
+    reviewer_note: str = ""
+    naver_title_override: str | None = None
+    coupang_title_override: str | None = None
+    price_override_krw: int | None = Field(default=None, gt=0)
+
+
+class PublishRequest(BaseModel):
+    """Marketplace publishing request for an approved product."""
+
+    marketplaces: list[MarketplaceType] = Field(
+        default_factory=lambda: [MarketplaceType.NAVER, MarketplaceType.COUPANG]
+    )
+
+
+class SyncCheckRequest(BaseModel):
+    """Source stock/price verification payload."""
+
+    product_id: str
+    observed_price_cny: float | None = Field(default=None, gt=0)
+    observed_in_stock: bool = True
+
+
+class PCCCValidateRequest(BaseModel):
+    """Personal Customs Clearance Code check payload."""
+
+    pccc: str
+    recipient_name: str
+
+
+def create_app(
+    settings: Settings | None = None,
+    repo: ProductRepository | None = None,
+) -> FastAPI:
+    """Create and configure the FastAPI application instance."""
+    cfg = settings or get_settings()
+    repository = repo or ProductRepository(settings=cfg)
+    orchestrator = SourcingPipelineOrchestrator(settings=cfg, repo=repository)
+    demand = DemandAnalyzer(settings=cfg)
+    naver_adapter = NaverSmartStoreAdapter(settings=cfg, repo=repository)
+    coupang_adapter = CoupangWingAdapter(settings=cfg)
+    sync_service = SyncService(settings=cfg, repo=repository)
+
+    application = FastAPI(title="ddongle-shopping API", version="0.1.0")
+
+    @application.get("/healthz")
+    def healthz() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "app": cfg.app_name,
+            "db_ok": repository.ping(),
+            "dry_run": cfg.dry_run,
+        }
+
+    @application.get("/", response_class=HTMLResponse)
+    def dashboard_home() -> HTMLResponse:
+        if _DASHBOARD_PATH.exists():
+            return HTMLResponse(content=_DASHBOARD_PATH.read_text(encoding="utf-8"))
+        return HTMLResponse("<h1>ddongle-shopping API</h1>")
+
+    @application.get("/api/dashboard/summary")
+    def dashboard_summary() -> dict[str, int]:
+        return repository.summary_counts()
+
+    @application.post("/api/sourcing/discover")
+    def discover_sourcing(req: DiscoverRequest) -> dict[str, Any]:
+        metrics = demand.analyze_keywords(req.keywords)
+        top_keyword = metrics[0].keyword if metrics else req.keywords[0]
+        candidates = orchestrator.sourcing.search_candidates(top_keyword, limit=5)
+        return {
+            "keyword_metrics": [m.model_dump(mode="json") for m in metrics],
+            "candidates": [c.model_dump(mode="json") for c in candidates],
+        }
+
+    @application.post("/api/pipeline/process")
+    def process_url(req: ProcessUrlRequest) -> dict[str, Any]:
+        overrides = {
+            "raw_title": req.raw_title_override,
+            "base_price_cny": req.base_price_cny_override,
+        }
+        product = orchestrator.process_url(
+            source_url=req.source_url,
+            business_model=req.business_model,
+            target_margin_rate=req.target_margin_rate,
+            target_markets=req.target_markets,
+            overrides=overrides,
+        )
+        return product.model_dump(mode="json")
+
+    @application.get("/api/products")
+    def list_products(
+        review_status: str | None = Query(default=None),
+        compliance_status: str | None = Query(default=None),
+    ) -> list[dict[str, Any]]:
+        items = repository.list_products(
+            review_status=review_status,
+            compliance_status=compliance_status,
+        )
+        return [item.model_dump(mode="json") for item in items]
+
+    @application.get("/api/products/{product_id}")
+    def get_product(product_id: str) -> dict[str, Any]:
+        product = repository.get_product(product_id)
+        if not product:
+            raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다.")
+        return product.model_dump(mode="json")
+
+    @application.post("/api/products/{product_id}/review")
+    def review_product(product_id: str, req: ReviewDecisionRequest) -> dict[str, Any]:
+        product = repository.get_product(product_id)
+        if not product:
+            raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다.")
+        if (
+            req.decision == ReviewStatus.APPROVED
+            and product.compliance.status == ComplianceStatus.BLOCK
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="컴플라이언스 차단(BLOCK) 상품은 승인할 수 없습니다.",
+            )
+
+        if req.naver_title_override:
+            product.localization.naver_title = req.naver_title_override[:50]
+        if req.coupang_title_override:
+            product.localization.coupang_title = req.coupang_title_override[:80]
+        if req.price_override_krw:
+            for pricing in product.pricing_by_market.values():
+                pricing.recommended_price_krw = req.price_override_krw
+
+        product.review_status = req.decision
+        product.reviewer_note = req.reviewer_note
+        repository.save_product(product)
+        return product.model_dump(mode="json")
+
+    @application.post("/api/products/{product_id}/publish")
+    def publish_product(product_id: str, req: PublishRequest) -> dict[str, Any]:
+        product = repository.get_product(product_id)
+        if not product:
+            raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다.")
+
+        adapters = {
+            MarketplaceType.NAVER: naver_adapter,
+            MarketplaceType.COUPANG: coupang_adapter,
+        }
+        results = []
+        for market in req.marketplaces:
+            adapter = adapters[market]
+            try:
+                result = adapter.publish(product)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            repository.save_listing(result)
+            results.append(result.model_dump(mode="json"))
+
+        return {"product_id": product_id, "listings": results}
+
+    @application.get("/api/listings")
+    def list_listings(product_id: str | None = Query(default=None)) -> list[dict[str, Any]]:
+        return [item.model_dump(mode="json") for item in repository.list_listings(product_id)]
+
+    @application.post("/api/sync/check")
+    def run_sync_check(req: SyncCheckRequest) -> dict[str, Any]:
+        product = repository.get_product(req.product_id)
+        if not product:
+            raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다.")
+        res = sync_service.check_source_change(
+            product=product,
+            observed_price_cny=req.observed_price_cny,
+            observed_in_stock=req.observed_in_stock,
+        )
+        return res.model_dump(mode="json")
+
+    @application.post("/api/sync/pccc/validate")
+    def validate_pccc(req: PCCCValidateRequest) -> dict[str, Any]:
+        res = sync_service.validate_pccc(req.pccc, req.recipient_name)
+        return res.model_dump(mode="json")
+
+    @application.get("/auth/naver/start")
+    def naver_oauth_start(seller_id: str = Query(default="default")) -> RedirectResponse:
+        redirect_url, _ = naver_adapter.build_oauth_start_url(seller_id=seller_id)
+        return RedirectResponse(url=redirect_url, status_code=307)
+
+    @application.get("/auth/naver/callback")
+    def naver_oauth_callback(code: str, state: str) -> dict[str, str]:
+        token_info = naver_adapter.exchange_code_for_token(code=code, state=state)
+        return {"status": "connected", "seller_id": token_info["seller_id"]}
+
+    return application
+
+
+app = create_app()

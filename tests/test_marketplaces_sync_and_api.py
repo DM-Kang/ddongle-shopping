@@ -1,0 +1,110 @@
+"""Tests for marketplace adapters, sync/PCCC validation, and FastAPI review workflow."""
+
+from pathlib import Path
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+
+from services.api.main import create_app
+from services.marketplaces.coupang import CoupangWingAdapter
+from services.sync.monitor import SyncService
+from shared.config import Settings
+from shared.storage import ProductRepository
+
+
+class MarketplacesSyncAndApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.settings = Settings(ddongle_home=Path(self.tmpdir.name), dry_run=True)
+        self.repo = ProductRepository(settings=self.settings)
+        self.app = create_app(settings=self.settings, repo=self.repo)
+        self.client = TestClient(self.app)
+
+    def tearDown(self) -> None:
+        self.tmpdir.cleanup()
+
+    def test_coupang_hmac_signature_format(self) -> None:
+        header = CoupangWingAdapter.generate_hmac_authorization(
+            method="POST",
+            path="/v2/providers/seller_api/apis/api/v1/marketplace/seller-products",
+            query="",
+            access_key="test-access",
+            secret_key="test-secret",
+            signed_date="261124T080000Z",
+        )
+        self.assertTrue(header.startswith("CEA algorithm=HmacSHA256, access-key=test-access"))
+        self.assertIn("signature=", header)
+
+    def test_pccc_validation_and_end_to_end_review_publish_flow(self) -> None:
+        health = self.client.get("/healthz")
+        self.assertEqual(health.status_code, 200)
+        self.assertTrue(health.json()["db_ok"])
+
+        dash = self.client.get("/")
+        self.assertEqual(dash.status_code, 200)
+        self.assertIn("ddongle-shopping", dash.text)
+
+        # 1. Process clean 1688 URL -> PENDING_REVIEW
+        proc = self.client.post(
+            "/api/pipeline/process",
+            json={
+                "source_url": "https://detail.1688.com/offer/741239851201.html",
+                "business_model": "buying_agency",
+                "target_margin_rate": 0.30,
+            },
+        )
+        self.assertEqual(proc.status_code, 200)
+        product = proc.json()
+        pid = product["product_id"]
+        self.assertEqual(product["review_status"], "PENDING_REVIEW")
+
+        # 2. Publishing before approval must fail (Human-in-the-Loop gate)
+        blocked_pub = self.client.post(
+            f"/api/products/{pid}/publish",
+            json={"marketplaces": ["NAVER", "COUPANG"]},
+        )
+        self.assertEqual(blocked_pub.status_code, 400)
+
+        # 3. Approve in review queue
+        rev = self.client.post(
+            f"/api/products/{pid}/review",
+            json={"decision": "APPROVED", "reviewer_note": "정상 확인"},
+        )
+        self.assertEqual(rev.status_code, 200)
+        self.assertEqual(rev.json()["review_status"], "APPROVED")
+
+        # 4. Publish to Naver & Coupang
+        pub = self.client.post(
+            f"/api/products/{pid}/publish",
+            json={"marketplaces": ["NAVER", "COUPANG"]},
+        )
+        self.assertEqual(pub.status_code, 200)
+        listings = pub.json()["listings"]
+        self.assertEqual(len(listings), 2)
+        self.assertTrue(all(item["status"] == "SYNCED" for item in listings))
+
+        # 5. Sync check on price surge & PCCC check
+        sync_res = self.client.post(
+            "/api/sync/check",
+            json={"product_id": pid, "observed_price_cny": 40.0, "observed_in_stock": True},
+        )
+        self.assertEqual(sync_res.status_code, 200)
+        self.assertEqual(sync_res.json()["action_taken"], "REPRICE_REQUIRED")
+
+        pccc_ok = self.client.post(
+            "/api/sync/pccc/validate",
+            json={"pccc": "P123456789012", "recipient_name": "홍길동"},
+        )
+        self.assertTrue(pccc_ok.json()["valid_format"])
+        pccc_bad = SyncService(settings=self.settings).validate_pccc("INVALID", "홍길동")
+        self.assertFalse(pccc_bad.valid_format)
+
+        # 6. Naver OAuth callback persistence
+        cb = self.client.get("/auth/naver/callback?code=demo_code&state=seller1:csrf123")
+        self.assertEqual(cb.status_code, 200)
+        self.assertEqual(cb.json()["seller_id"], "seller1")
+
+
+if __name__ == "__main__":
+    unittest.main()

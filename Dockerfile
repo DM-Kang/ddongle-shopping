@@ -23,6 +23,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 COPY --chown=10001:10001 shared ./shared
 COPY --chown=10001:10001 services ./services
+COPY --chown=10001:10001 dashboard ./dashboard
 
 USER 10001:10001
 EXPOSE 8000
