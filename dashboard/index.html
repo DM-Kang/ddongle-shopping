@@ -91,7 +91,8 @@
     .REVIEW, .PENDING_REVIEW, .NEW, .PCCC_VERIFIED, .CHINA_PURCHASED, .FORWARDER_SUBMITTED, .CUSTOMS_CLEARED, .AWAITING_COURIER_PICKUP, .CONFIGURED { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
     .BLOCK, .REJECTED, .FAILED, .HOLD_INVALID_PCCC, .HOLD_OUT_OF_STOCK, .HOLD_NEGATIVE_MARGIN, .HOLD_APPROVAL_REQUIRED, .DISCONNECTED, .EXPIRED, .ERROR { background: rgba(239, 68, 68, 0.2); color: #f87171; }
     .conn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
-    .conn-meta { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 12px; color: #cbd5e1; margin-top: 10px; }
+    .conn-grid > .card { min-width: 0; }
+    .conn-meta { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 12px; color: #cbd5e1; margin-top: 10px; overflow-wrap: anywhere; word-break: break-word; display: grid; gap: 6px; }
     .detail-box {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -920,8 +921,23 @@
         const verifyState = c.metadata?.live_verified
           ? '<span class="badge CONNECTED">실서버 인증 완료</span>'
           : (c.status === 'CONNECTED' ? '<span class="badge CONFIGURED">시뮬레이션 확인됨 (실서버 미확인)</span>' : '');
-        const metaPreview = Object.keys(c.metadata || {}).length
-          ? `<div class="conn-meta">${verifyState} <code>${JSON.stringify(c.metadata)}</code></div>`
+        const metaLines = [];
+        const m = c.metadata || {};
+        if (m.token_type) metaLines.push(`토큰 방식: ${escapeHtml(m.token_type)}`);
+        if (m.category_count !== undefined) metaLines.push(`카테고리: ${Number(m.category_count).toLocaleString()}개`);
+        if (m.vendor_id) metaLines.push(`업체코드: ${escapeHtml(m.vendor_id)}`);
+        if (Array.isArray(m.outbound_centers)) {
+          const firstOut = m.outbound_centers[0]?.outboundShippingPlaceCode ?? '-';
+          metaLines.push(`출고지: ${m.outbound_centers.length}건 (대표 코드 ${escapeHtml(firstOut)})`);
+        }
+        if (Array.isArray(m.return_centers)) {
+          const firstRet = m.return_centers[0]?.returnCenterCode ?? '-';
+          metaLines.push(`반품지: ${m.return_centers.length}건 (대표 코드 ${escapeHtml(firstRet)})`);
+        }
+        if (m.seller_id) metaLines.push(`판매자 ID: ${escapeHtml(m.seller_id)}`);
+        if (c.expires_at) metaLines.push(`토큰 만료: ${escapeHtml(String(c.expires_at).slice(0, 19).replace('T', ' '))} UTC`);
+        const metaPreview = (Object.keys(m).length || verifyState)
+          ? `<div class="conn-meta"><div>${verifyState}</div><div>${metaLines.join(' · ') || '연동 정보 저장됨'}</div></div>`
           : '';
 
         card.innerHTML = `
