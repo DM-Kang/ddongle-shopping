@@ -18,23 +18,23 @@ from shared.schemas import (
 _CATEGORY_CATALOG: dict[MarketplaceType, list[dict[str, Any]]] = {
     MarketplaceType.NAVER: [
         {
-            "category_id": "50004623",
-            "path": "생활/건강 > 주방용품 > 주방수납용품 > 선반/정리대",
+            "category_id": "50004770",
+            "path": "생활/건강>주방용품>주방수납용품>싱크/슬라이딩선반",
             "keywords": ("주방", "수납", "선반", "정리대", "싱크대", "무타공", "정리"),
         },
         {
-            "category_id": "50004411",
-            "path": "생활/건강 > 문구/사무용품 > 데스크용품 > 데스크정리함",
+            "category_id": "50001330",
+            "path": "가구/인테리어>수납가구>소품수납함",
             "keywords": ("데스크", "책상", "사무실", "서류", "수납함", "오거나이저", "우드"),
         },
         {
-            "category_id": "50003782",
-            "path": "스포츠/레저 > 캠핑 > 캠핑용품 > 랜턴",
+            "category_id": "50002657",
+            "path": "스포츠/레저>캠핑>랜턴>실내/실외등",
             "keywords": ("캠핑", "랜턴", "텐트조명", "아웃도어", "led", "조명"),
         },
         {
-            "category_id": "50004111",
-            "path": "생활/건강 > 생활용품 > 수납/정리용품 > 기타수납용품",
+            "category_id": "50001321",
+            "path": "가구/인테리어>수납가구>선반",
             "keywords": ("수납", "정리", "생활", "용품"),
         },
     ],
@@ -131,5 +131,5 @@ class BaseMarketplaceAdapter(ABC):
         """Transform a CanonicalProduct into the target marketplace API payload."""
 
     @abstractmethod
-    def publish(self, product: CanonicalProduct) -> MarketplacePublishResult:
+    def publish(self, product: CanonicalProduct, hidden_test: bool = False) -> MarketplacePublishResult:
         """Publish or update a product on the target marketplace."""

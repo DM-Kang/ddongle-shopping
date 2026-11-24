@@ -395,7 +395,8 @@
                 <button class="btn-ghost" onclick='inspectProduct(${JSON.stringify(p.product_id)})'>상세</button>
                 <button class="btn-ok" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "APPROVED")'>승인</button>
                 <button class="btn-danger" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "REJECTED")'>반려</button>
-                <button class="btn-primary" onclick='publishProduct(${JSON.stringify(p.product_id)})'>등록</button>
+                <button class="btn-ghost" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER"], true)'>비공개 등록(네이버)</button>
+                <button class="btn-primary" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER", "COUPANG"], false)'>등록</button>
               </td>
             `;
             tbody.appendChild(tr);
@@ -684,17 +685,22 @@
       await refreshAll();
     }
 
-    async function publishProduct(id) {
+    async function publishProduct(id, marketplaces = ['NAVER', 'COUPANG'], hiddenTest = false) {
       const res = await fetch(`/api/products/${id}/publish`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({marketplaces: ['NAVER', 'COUPANG']})
+        body: JSON.stringify({marketplaces, hidden_test: hiddenTest})
       });
       const data = await res.json();
       if (!res.ok) {
         alert(data.detail || '등록 실패');
       } else {
-        alert('마켓 등록 완료 (Dry-Run/API): ' + data.listings.map(l => `${l.marketplace}:${l.status}`).join(', '));
+        const summaryLines = data.listings.map(l => {
+          const modeTxt = l.dry_run ? 'Dry-Run' : (hiddenTest ? '실서버 비공개(전시중지)' : '실서버 노출');
+          const detailTxt = l.status === 'SYNCED' ? `상품번호: ${l.marketplace_product_id}` : `오류: ${l.error_message}`;
+          return `${l.marketplace} [${l.status} · ${modeTxt}] ${detailTxt}`;
+        });
+        alert(summaryLines.join('\n'));
       }
       await refreshAll();
     }

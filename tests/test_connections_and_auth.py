@@ -151,17 +151,50 @@ class ConnectionsAndAuthTests(unittest.TestCase):
         pid = proc.json()["product_id"]
         self.client.post(f"/api/products/{pid}/review", json={"decision": "APPROVED"})
 
+        mock_addr_resp = MagicMock(is_success=True)
+        mock_addr_resp.json.return_value = {
+            "addressBooks": [
+                {"addressBookNo": 1001, "addressType": "RELEASE", "phoneNumber1": "010-1111-2222"},
+                {"addressBookNo": 1002, "addressType": "REFUND_OR_EXCHANGE"},
+            ]
+        }
+        mock_upload_resp = MagicMock(is_success=True)
+        mock_upload_resp.json.return_value = {
+            "images": [{"url": "https://shop-phinf.pstatic.net/demo/test.jpg"}]
+        }
         mock_pub_resp = MagicMock(is_success=True)
         mock_pub_resp.json.return_value = {"smartstoreChannelProductNo": 99887766}
-        with patch("services.marketplaces.naver.httpx.post", return_value=mock_pub_resp):
+
+        def post_router(url: str, **kwargs):
+            if "product-images/upload" in url:
+                return mock_upload_resp
+            return mock_pub_resp
+
+        with patch("services.marketplaces.naver.httpx.get", return_value=mock_addr_resp), \
+             patch("services.marketplaces.naver.httpx.post", side_effect=post_router):
             pub = self.client.post(
                 f"/api/products/{pid}/publish",
-                json={"marketplaces": ["NAVER"]},
+                json={"marketplaces": ["NAVER"], "hidden_test": True},
             )
         self.assertEqual(pub.status_code, 200)
         listing = pub.json()["listings"][0]
         self.assertFalse(listing["dry_run"])
         self.assertEqual(listing["marketplace_product_id"], "99887766")
+        self.assertEqual(
+            listing["payload"]["smartstoreChannelProduct"]["channelProductDisplayStatusType"],
+            "SUSPENSION",
+        )
+        self.assertFalse(
+            listing["payload"]["smartstoreChannelProduct"]["naverShoppingRegistration"]
+        )
+        self.assertEqual(
+            listing["payload"]["originProduct"]["detailAttribute"]["originAreaInfo"]["originAreaCode"],
+            "0200037",
+        )
+        self.assertEqual(
+            listing["payload"]["originProduct"]["deliveryInfo"]["claimDeliveryInfo"]["shippingAddressId"],
+            1001,
+        )
 
 
 if __name__ == "__main__":

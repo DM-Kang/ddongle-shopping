@@ -85,6 +85,7 @@ class PublishRequest(BaseModel):
     marketplaces: list[MarketplaceType] = Field(
         default_factory=lambda: [MarketplaceType.NAVER, MarketplaceType.COUPANG]
     )
+    hidden_test: bool = False
 
 
 class SyncCheckRequest(BaseModel):
@@ -314,7 +315,7 @@ def create_app(
         for market in req.marketplaces:
             adapter = adapters[market]
             try:
-                result = adapter.publish(product)
+                result = adapter.publish(product, hidden_test=req.hidden_test)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             repository.save_listing(result)

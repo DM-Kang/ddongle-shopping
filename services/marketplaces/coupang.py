@@ -225,7 +225,7 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
             ],
         }
 
-    def publish(self, product: CanonicalProduct) -> MarketplacePublishResult:
+    def publish(self, product: CanonicalProduct, hidden_test: bool = False) -> MarketplacePublishResult:
         """Publish an approved product to Coupang Wing (dry-run when no live keys)."""
         self.validate_publishable(product)
         pricing = product.pricing_by_market.get(self.marketplace.value)

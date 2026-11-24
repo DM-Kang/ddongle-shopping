@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 import time
 from typing import Any
 from urllib.parse import urlencode
@@ -12,6 +13,7 @@ from uuid import uuid4
 import bcrypt
 import httpx
 
+from services.localization.image_pipeline import ImageLocalizationPipeline
 from services.marketplaces.base import BaseMarketplaceAdapter, CategoryMatcher, ProductNoticeBuilder
 from shared.config import Settings, get_settings
 from shared.schemas import (
@@ -30,6 +32,8 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
     marketplace = MarketplaceType.NAVER
     COMMERCE_TOKEN_URL = "https://api.commerce.naver.com/external/v1/oauth2/token"
     COMMERCE_CATEGORIES_URL = "https://api.commerce.naver.com/external/v1/categories"
+    COMMERCE_IMAGES_UPLOAD_URL = "https://api.commerce.naver.com/external/v1/product-images/upload"
+    COMMERCE_ADDRESSBOOKS_URL = "https://api.commerce.naver.com/external/v1/seller/addressbooks-for-page"
     COMMERCE_PRODUCTS_URL = "https://api.commerce.naver.com/external/v2/products"
     COMMERCE_DISPATCH_URL = (
         "https://api.commerce.naver.com/external/v1/pay-order/seller/product-orders/dispatch"
@@ -268,76 +272,173 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
             "expires_at": expires_at,
         }
 
-    def build_payload(self, product: CanonicalProduct) -> dict[str, Any]:
+    def upload_image(self, image_path: str | Path, access_token: str) -> str:
+        """Upload a local image file to Naver Commerce CDN and return its HTTPS URL."""
+        path = Path(image_path)
+        if not path.exists():
+            raise ValueError(f"업로드할 이미지 파일이 없습니다: {image_path}")
+        mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+        resp = httpx.post(
+            self.COMMERCE_IMAGES_UPLOAD_URL,
+            files={"imageFiles": (path.name, path.read_bytes(), mime)},
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=20.0,
+        )
+        if not resp.is_success:
+            raise ValueError(f"네이버 이미지 업로드 실패 ({resp.status_code}): {resp.text[:300]}")
+        images = resp.json().get("images") or []
+        if not images or not images[0].get("url"):
+            raise ValueError(f"네이버 이미지 업로드 응답에 URL이 없습니다: {resp.text[:300]}")
+        return str(images[0]["url"])
+
+    def fetch_address_book(self, access_token: str) -> dict[str, Any]:
+        """Fetch seller release and refund/exchange address IDs from Naver SmartStore."""
+        resp = httpx.get(
+            self.COMMERCE_ADDRESSBOOKS_URL,
+            params={"page": 1, "size": 20},
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=10.0,
+        )
+        if not resp.is_success:
+            raise ValueError(f"네이버 주소록 조회 실패 ({resp.status_code}): {resp.text[:300]}")
+        books = resp.json().get("addressBooks") or []
+        if not books:
+            raise ValueError("스마트스토어 센터에 등록된 출고지/반품지 주소록이 없습니다.")
+
+        release = next((b for b in books if b.get("addressType") == "RELEASE"), books[0])
+        refund = next((b for b in books if b.get("addressType") == "REFUND_OR_EXCHANGE"), release)
+        return {
+            "shipping_address_id": int(release["addressBookNo"]),
+            "return_address_id": int(refund["addressBookNo"]),
+            "phone_number": str(release.get("phoneNumber1") or "010-0000-0000"),
+        }
+
+    def build_payload(
+        self,
+        product: CanonicalProduct,
+        rep_image_url: str | None = None,
+        shipping_address_id: int | None = None,
+        return_address_id: int | None = None,
+        as_phone: str | None = None,
+        hidden_test: bool = False,
+    ) -> dict[str, Any]:
         """Build Naver Commerce API v2 originProduct + smartstoreChannelProduct payload."""
-        cat = product.matched_categories.get(
-            self.marketplace.value,
-            CategoryMatcher.match(
+        legacy_dummy_ids = {"50004623", "50004411", "50003782", "50004111"}
+        cat = product.matched_categories.get(self.marketplace.value)
+        if not cat or str(cat.get("category_id")) in legacy_dummy_ids:
+            cat = CategoryMatcher.match(
                 self.marketplace,
                 f"{product.localization.naver_title} {product.candidate.category_hint}",
-            ),
-        )
+            )
+
         pricing = product.pricing_by_market.get(self.marketplace.value)
-        sale_price = pricing.recommended_price_krw if pricing else 19900
-        notice = product.product_notice or ProductNoticeBuilder.build(product)
+        raw_price = pricing.recommended_price_krw if pricing else 19900
+        sale_price = max(100, int(round(raw_price / 10.0) * 10))
+        product_name = (product.localization.naver_title or "생활 수납 용품")[:50]
+        seller_name = (product.candidate.seller.seller_name or "해외제조사")[:50]
+        phone = as_phone or "010-0000-0000"
 
         options_payload = [
             {
-                "optionName1": opt.korean_name,
-                "stockQuantity": opt.stock,
+                "optionName1": opt.korean_name[:25],
+                "stockQuantity": max(opt.stock, 1) if opt.in_stock else 0,
                 "price": max(0, (opt.price_krw or sale_price) - sale_price),
                 "usable": opt.in_stock,
             }
             for opt in product.localization.normalized_options
         ]
+        total_stock = sum(o["stockQuantity"] for o in options_payload) if options_payload else 100
+        if total_stock <= 0:
+            total_stock = 100
+
+        detail_attr: dict[str, Any] = {
+            "naverShoppingSearchInfo": {
+                "manufacturerName": seller_name,
+                "brandName": "뚱글셀렉트",
+            },
+            "afterServiceInfo": {
+                "afterServiceTelephoneNumber": phone,
+                "afterServiceGuideContent": "상세페이지 참조",
+            },
+            "originAreaInfo": {
+                "originAreaCode": "0200037",  # 수입산:아시아>중국
+                "importer": "자체수입(구매대행)",
+                "plural": False,
+            },
+            "minorPurchasable": True,
+            "productInfoProvidedNotice": {
+                "productInfoProvidedNoticeType": "ETC",
+                "etc": {
+                    "returnCostReason": "상세페이지 참조",
+                    "noRefundReason": "상세페이지 참조",
+                    "qualityAssuranceStandard": "상세페이지 참조",
+                    "compensationProcedure": "상세페이지 참조",
+                    "troubleShootingContents": "상세페이지 참조",
+                    "itemName": product_name,
+                    "modelName": "상세페이지 참조",
+                    "manufacturer": seller_name,
+                    "customerServicePhoneNumber": phone,
+                },
+            },
+        }
+        if options_payload:
+            detail_attr["optionInfo"] = {
+                "optionCombinationSortType": "CREATE",
+                "optionCombinationGroupNames": {"optionGroupName1": "옵션"},
+                "optionCombinations": options_payload,
+            }
+
+        claim_info: dict[str, Any] = {
+            "returnDeliveryFee": 5000,
+            "exchangeDeliveryFee": 10000,
+        }
+        if shipping_address_id:
+            claim_info["shippingAddressId"] = shipping_address_id
+        if return_address_id:
+            claim_info["returnAddressId"] = return_address_id
 
         return {
             "originProduct": {
                 "statusType": "SALE",
                 "saleType": "NEW",
-                "leafCategoryId": cat["category_id"],
-                "name": product.localization.naver_title[:50],
-                "detailContent": product.localization.detail_page_html,
+                "leafCategoryId": str(cat["category_id"]),
+                "name": product_name,
+                "detailContent": product.localization.detail_page_html or "<p>상세페이지 참조</p>",
                 "images": {
-                    "representativeImage": {"url": product.localization.thumbnail_path},
+                    "representativeImage": {
+                        "url": rep_image_url or product.localization.thumbnail_path,
+                    },
                 },
                 "salePrice": sale_price,
-                "stockQuantity": sum(max(o.stock, 0) for o in product.localization.normalized_options) or 100,
+                "stockQuantity": total_stock,
                 "deliveryInfo": {
                     "deliveryType": "DELIVERY",
-                    "deliveryAttributeType": (
-                        "GLOBAL" if product.business_model == BusinessModel.BUYING_AGENCY else "NORMAL"
-                    ),
+                    "deliveryAttributeType": "NORMAL",
+                    "deliveryCompany": "CJGLS",
+                    "deliveryBundleGroupUsable": False,
                     "deliveryFee": {"deliveryFeeType": "FREE"},
+                    "claimDeliveryInfo": claim_info,
                 },
-                "detailAttribute": {
-                    "naverShoppingSearchInfo": {
-                        "manufacturerName": product.candidate.seller.seller_name,
-                        "brandName": "자체브랜드",
-                    },
-                    "productInfoProvidedNotice": notice,
-                    "optionInfo": {
-                        "optionCombinationSortType": "CREATE",
-                        "optionCombinationGroupNames": {"optionGroupName1": "옵션"},
-                        "optionCombinations": options_payload,
-                    }
-                    if options_payload
-                    else None,
-                },
+                "detailAttribute": detail_attr,
             },
             "smartstoreChannelProduct": {
-                "naverShoppingRegistration": True,
-                "channelProductDisplayStatusType": "ON",
+                "channelProductName": product_name,
+                "naverShoppingRegistration": not hidden_test,
+                "channelProductDisplayStatusType": "SUSPENSION" if hidden_test else "ON",
             },
         }
 
-    def publish(self, product: CanonicalProduct) -> MarketplacePublishResult:
-        """Publish an approved product to Naver SmartStore (dry-run when no live keys)."""
+    def publish(
+        self,
+        product: CanonicalProduct,
+        hidden_test: bool = False,
+    ) -> MarketplacePublishResult:
+        """Publish an approved product to Naver SmartStore (supports hidden SUSPENSION test)."""
         self.validate_publishable(product)
-        payload = self.build_payload(product)
-        cat_id = payload["originProduct"]["leafCategoryId"]
 
         if not self._is_platform_live_ready():
+            payload = self.build_payload(product, hidden_test=hidden_test)
+            cat_id = payload["originProduct"]["leafCategoryId"]
             return MarketplacePublishResult(
                 product_id=product.product_id,
                 marketplace=self.marketplace,
@@ -349,6 +450,34 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
             )
 
         access_token = self._ensure_live_access_token()
+        addr = self.fetch_address_book(access_token)
+
+        thumb = product.localization.thumbnail_path
+        if thumb.startswith("http://") or thumb.startswith("https://"):
+            rep_image_url = thumb
+        else:
+            if not thumb or not Path(thumb).exists():
+                thumb = ImageLocalizationPipeline(settings=self.settings).render_localized_thumbnail(
+                    product_id=product.product_id,
+                    title=product.localization.naver_title,
+                    selling_point=(
+                        product.localization.summary_selling_points[0]
+                        if product.localization.summary_selling_points
+                        else "뚱글쇼핑 테스트"
+                    ),
+                )
+            rep_image_url = self.upload_image(thumb, access_token)
+
+        payload = self.build_payload(
+            product=product,
+            rep_image_url=rep_image_url,
+            shipping_address_id=addr["shipping_address_id"],
+            return_address_id=addr["return_address_id"],
+            as_phone=addr["phone_number"],
+            hidden_test=hidden_test,
+        )
+        cat_id = payload["originProduct"]["leafCategoryId"]
+
         resp = httpx.post(
             self.COMMERCE_PRODUCTS_URL,
             json=payload,
@@ -357,10 +486,11 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
         )
         if resp.is_success:
             data = resp.json()
+            mp_no = str(data.get("smartstoreChannelProductNo") or data.get("originProductNo") or "")
             return MarketplacePublishResult(
                 product_id=product.product_id,
                 marketplace=self.marketplace,
-                marketplace_product_id=str(data.get("smartstoreChannelProductNo", "")),
+                marketplace_product_id=mp_no,
                 category_id=str(cat_id),
                 status=ListingStatus.SYNCED,
                 dry_run=False,
@@ -373,7 +503,7 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
             status=ListingStatus.FAILED,
             dry_run=False,
             payload=payload,
-            error_message=resp.text[:300],
+            error_message=resp.text[:500],
         )
 
     def dispatch_order(
