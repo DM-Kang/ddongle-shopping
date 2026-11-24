@@ -31,6 +31,9 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
     COMMERCE_TOKEN_URL = "https://api.commerce.naver.com/external/v1/oauth2/token"
     COMMERCE_CATEGORIES_URL = "https://api.commerce.naver.com/external/v1/categories"
     COMMERCE_PRODUCTS_URL = "https://api.commerce.naver.com/external/v2/products"
+    COMMERCE_DISPATCH_URL = (
+        "https://api.commerce.naver.com/external/v1/pay-order/seller/product-orders/dispatch"
+    )
 
     def __init__(
         self,
@@ -334,3 +337,56 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
             payload=payload,
             error_message=resp.text[:300],
         )
+
+    def dispatch_order(
+        self,
+        product_order_id: str,
+        courier_code: str,
+        tracking_number: str,
+        live_request: bool = False,
+    ) -> dict[str, Any]:
+        """Submit domestic courier tracking number to Naver SmartStore dispatch API."""
+        naver_courier_map = {
+            "CJ": "CJGLS",
+            "HANJIN": "HANJIN",
+            "LOTTE": "HYUNDAI",
+            "EPOST": "EPOST",
+        }
+        delivery_company = naver_courier_map.get(courier_code.upper(), "CJGLS")
+        payload = {
+            "dispatchProductOrders": [
+                {
+                    "productOrderId": product_order_id,
+                    "deliveryMethod": "DELIVERY",
+                    "deliveryCompanyCode": delivery_company,
+                    "trackingNumber": tracking_number,
+                    "dispatchDate": datetime.now(timezone.utc).isoformat(),
+                }
+            ]
+        }
+        if not live_request or self.settings.dry_run:
+            return {
+                "marketplace": self.marketplace.value,
+                "notified": True,
+                "dry_run": True,
+                "payload": payload,
+            }
+
+        token_rec = self.repo.get_seller_token("default", self.marketplace.value) if self.repo else None
+        if not token_rec:
+            raise ValueError("네이버 판매자 토큰이 없어 실발송 처리를 할 수 없습니다.")
+
+        resp = httpx.post(
+            self.COMMERCE_DISPATCH_URL,
+            json=payload,
+            headers={"Authorization": f"Bearer {token_rec['access_token']}"},
+            timeout=15.0,
+        )
+        resp.raise_for_status()
+        return {
+            "marketplace": self.marketplace.value,
+            "notified": True,
+            "dry_run": False,
+            "payload": payload,
+            "response": resp.json(),
+        }

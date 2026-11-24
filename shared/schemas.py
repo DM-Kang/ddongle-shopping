@@ -264,6 +264,14 @@ class PCCCValidationResult(BaseModel):
     message: str
 
 
+class DispatchPolicy(str, Enum):
+    """Timing policy for sending domestic tracking numbers to Naver/Coupang."""
+
+    IMMEDIATE = "IMMEDIATE"
+    AFTER_CUSTOMS_CLEARANCE = "AFTER_CUSTOMS_CLEARANCE"
+    AFTER_COURIER_PICKUP = "AFTER_COURIER_PICKUP"
+
+
 class FulfillmentStage(str, Enum):
     """End-to-end order-to-delivery state machine stages."""
 
@@ -272,6 +280,7 @@ class FulfillmentStage(str, Enum):
     CHINA_PURCHASED = "CHINA_PURCHASED"
     FORWARDER_SUBMITTED = "FORWARDER_SUBMITTED"
     CUSTOMS_CLEARED = "CUSTOMS_CLEARED"
+    AWAITING_COURIER_PICKUP = "AWAITING_COURIER_PICKUP"
     DOMESTIC_DISPATCHED = "DOMESTIC_DISPATCHED"
     HOLD_INVALID_PCCC = "HOLD_INVALID_PCCC"
     HOLD_OUT_OF_STOCK = "HOLD_OUT_OF_STOCK"
@@ -327,14 +336,30 @@ class CustomsClearanceRecord(BaseModel):
     cleared_at: datetime | None = None
 
 
+class DomesticTrackingSnapshot(BaseModel):
+    """Latest domestic Korean courier tracking checkpoint."""
+
+    courier_code: str
+    courier_name: str
+    tracking_number: str
+    picked_up: bool = False
+    delivered: bool = False
+    level: int = 0
+    status_text: str = "집하 대기"
+    location: str = ""
+    checked_at: datetime = Field(default_factory=utc_now)
+
+
 class DomesticDispatchRecord(BaseModel):
     """Domestic Korean courier handover and marketplace invoice sync."""
 
     courier_code: str  # CJ | HANJIN | LOTTE | EPOST
     courier_name: str
     tracking_number: str
+    courier_picked_up: bool = False
+    tracking_status: str = "집하 대기"
     marketplace_notified: bool = False
-    dispatched_at: datetime = Field(default_factory=utc_now)
+    dispatched_at: datetime | None = None
 
 
 class OrderRecord(BaseModel):
@@ -353,6 +378,7 @@ class OrderRecord(BaseModel):
     pccc: str = ""
     quantity: int = Field(default=1, ge=1)
     paid_amount_krw: int = 0
+    dispatch_policy: DispatchPolicy = DispatchPolicy.AFTER_COURIER_PICKUP
     fulfillment_status: str = FulfillmentStage.NEW.value
     hold_reason: str = ""
     tracking_number: str = ""

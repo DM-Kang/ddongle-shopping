@@ -28,6 +28,7 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
     CREATE_PRODUCT_PATH = "/v2/providers/seller_api/apis/api/v1/marketplace/seller-products"
     OUTBOUND_CENTERS_PATH = "/v2/providers/openapi/apis/api/v4/vendors/{vendor_id}/outboundShippingCenters"
     RETURN_CENTERS_PATH = "/v2/providers/openapi/apis/api/v4/vendors/{vendor_id}/returnShippingCenters"
+    DISPATCH_INVOICES_PATH = "/v2/providers/openapi/apis/api/v4/vendors/{vendor_id}/orders/invoices"
 
     def __init__(self, settings: Settings | None = None, repo: Any | None = None) -> None:
         self.settings = settings or get_settings()
@@ -267,3 +268,63 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
             payload=payload,
             error_message=resp.text[:300],
         )
+
+    def dispatch_order(
+        self,
+        order_id: str,
+        courier_code: str,
+        tracking_number: str,
+        shipment_box_id: int | None = None,
+        live_request: bool = False,
+    ) -> dict[str, Any]:
+        """Submit domestic courier invoice number to Coupang Wing orders/invoices API."""
+        vid, ak, sk = self._resolve_credentials()
+        vendor_id = vid or "A00000000"
+        coupang_courier_map = {
+            "CJ": "CJGLS",
+            "HANJIN": "HANJIN",
+            "LOTTE": "LOTTE",
+            "EPOST": "EPOST",
+        }
+        delivery_company = coupang_courier_map.get(courier_code.upper(), "CJGLS")
+        path = self.DISPATCH_INVOICES_PATH.format(vendor_id=vendor_id)
+        payload = {
+            "vendorId": vendor_id,
+            "orderSheetInvoiceApplyDtos": [
+                {
+                    "shipmentBoxId": shipment_box_id or abs(hash(order_id)) % 10**9,
+                    "orderId": order_id,
+                    "vendorItemId": 0,
+                    "deliveryCompanyCode": delivery_company,
+                    "invoiceNumber": tracking_number,
+                    "splitShipping": False,
+                    "preSplitShipped": False,
+                }
+            ],
+        }
+        if not live_request or self.settings.dry_run:
+            return {
+                "marketplace": self.marketplace.value,
+                "notified": True,
+                "dry_run": True,
+                "payload": payload,
+            }
+
+        if not (vid and ak and sk):
+            raise ValueError("쿠팡 Vendor ID / Access Key / Secret Key가 없어 실발송 처리를 할 수 없습니다.")
+
+        auth = self.generate_hmac_authorization("POST", path, "", ak, sk)
+        resp = httpx.post(
+            f"{self.WING_BASE_URL}{path}",
+            json=payload,
+            headers={"Authorization": auth, "Content-Type": "application/json"},
+            timeout=15.0,
+        )
+        resp.raise_for_status()
+        return {
+            "marketplace": self.marketplace.value,
+            "notified": True,
+            "dry_run": False,
+            "payload": payload,
+            "response": resp.json(),
+        }

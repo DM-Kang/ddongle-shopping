@@ -67,12 +67,19 @@ class Settings(BaseSettings):
     auto_purchase_enabled: bool = Field(default=True, alias="DDONGLE_AUTO_PURCHASE_ENABLED")
     max_auto_purchase_cny: float = Field(default=500.0, alias="DDONGLE_MAX_AUTO_PURCHASE_CNY")
     forwarder_api_url: str = Field(default="", alias="FORWARDER_API_URL")
+    forwarder_status_url: str = Field(default="", alias="FORWARDER_STATUS_URL")
     forwarder_api_key: str = Field(default="", alias="FORWARDER_API_KEY")
+    forwarder_webhook_secret: str = Field(default="", alias="FORWARDER_WEBHOOK_SECRET")
     forwarder_warehouse_address: str = Field(
         default="浙江省义乌市福田街道物流中心88号 (Suite: DDONGLE-01)",
         alias="FORWARDER_WAREHOUSE_ADDRESS",
     )
+    sweettracker_api_key: str = Field(default="", alias="SWEETTRACKER_API_KEY")
     default_domestic_courier: str = Field(default="CJ", alias="DEFAULT_DOMESTIC_COURIER")
+    default_dispatch_policy: str = Field(
+        default="AFTER_COURIER_PICKUP",
+        alias="DEFAULT_DISPATCH_POLICY",
+    )
 
     # Pricing Defaults
     default_cny_to_krw: float = 195.0

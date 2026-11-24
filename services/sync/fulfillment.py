@@ -8,16 +8,20 @@ from uuid import uuid4
 import httpx
 
 from services.marketplaces.coupang import CoupangWingAdapter
+from services.marketplaces.naver import NaverSmartStoreAdapter
 from services.pricing.calculator import PricingCalculator
 from services.sourcing.connectors import ChinaSourcingService
 from services.sync.monitor import SyncService
+from services.sync.tracking import DomesticTrackingClient
 from shared.config import Settings, get_settings
 from shared.schemas import (
     CanonicalProduct,
     ChinaPlatform,
     ChinaPurchaseRecord,
     CustomsClearanceRecord,
+    DispatchPolicy,
     DomesticDispatchRecord,
+    DomesticTrackingSnapshot,
     ForwarderShipmentRecord,
     FulfillmentEvent,
     FulfillmentStage,
@@ -111,6 +115,9 @@ class MarketplaceOrderCollector:
             pricing.recommended_price_krw if pricing else 25000
         )
 
+        default_policy = DispatchPolicy(
+            sim.get("dispatch_policy") or self.settings.default_dispatch_policy
+        )
         order = OrderRecord(
             order_id=sim.get("order_id") or f"ORD_{target_market.value[:2]}_{uuid4().hex[:8].upper()}",
             marketplace=target_market,
@@ -125,6 +132,7 @@ class MarketplaceOrderCollector:
             pccc=sim.get("pccc", "P123456789012"),
             quantity=qty,
             paid_amount_krw=int(sim.get("paid_amount_krw") or unit_krw * qty),
+            dispatch_policy=default_policy,
         )
         _append_event(
             order,
@@ -266,39 +274,60 @@ class ForwarderAndCustomsClient:
 
 
 class DomesticMarketplaceDispatcher:
-    """Assigns Korean domestic courier tracking and updates Naver/Coupang order status."""
+    """Notifies Naver SmartStore / Coupang Wing with verified domestic courier tracking."""
 
     def __init__(self, settings: Settings | None = None, repo: ProductRepository | None = None) -> None:
         self.settings = settings or get_settings()
         self.repo = repo
+        self.naver = NaverSmartStoreAdapter(settings=self.settings, repo=self.repo)
+        self.coupang = CoupangWingAdapter(settings=self.settings, repo=self.repo)
 
-    def dispatch(self, order: OrderRecord) -> DomesticDispatchRecord:
-        """Hand over cleared parcel to domestic courier and notify the Korean marketplace."""
-        courier_key = self.settings.default_domestic_courier.upper()
+    def assign_pre_tracking(
+        self,
+        courier_code: str | None = None,
+        tracking_number: str | None = None,
+    ) -> DomesticDispatchRecord:
+        """Create/record a forwarder-issued domestic tracking number before marketplace notify."""
+        courier_key = (courier_code or self.settings.default_domestic_courier).upper()
         courier_info = _COURIER_MAP.get(courier_key, _COURIER_MAP["CJ"])
-        tracking_no = f"68{int(uuid4().int % 10**10):010d}"
-
-        notified = True
-        if not self.settings.dry_run:
-            if order.marketplace == MarketplaceType.NAVER and self.repo:
-                token = self.repo.get_seller_token("default", MarketplaceType.NAVER.value)
-                if not token:
-                    notified = False
-            elif order.marketplace == MarketplaceType.COUPANG and self.settings.coupang_access_key:
-                _ = CoupangWingAdapter.generate_hmac_authorization(
-                    method="POST",
-                    path=f"/v2/providers/openapi/apis/api/v4/vendors/{self.settings.coupang_vendor_id}/orders/invoices",
-                    query="",
-                    access_key=self.settings.coupang_access_key,
-                    secret_key=self.settings.coupang_secret_key,
-                )
-
+        tracking_no = tracking_number or f"68{int(uuid4().int % 10**10):010d}"
         return DomesticDispatchRecord(
             courier_code=courier_key,
             courier_name=courier_info["name"],
             tracking_number=tracking_no,
-            marketplace_notified=notified,
+            courier_picked_up=False,
+            tracking_status="집하 대기",
+            marketplace_notified=False,
         )
+
+    def notify_marketplace(
+        self,
+        order: OrderRecord,
+        dispatch_rec: DomesticDispatchRecord,
+        live_request: bool = False,
+    ) -> DomesticDispatchRecord:
+        """Send domestic courier code and tracking number to Naver or Coupang."""
+        use_live = live_request and not self.settings.dry_run
+        if order.marketplace == MarketplaceType.NAVER:
+            res = self.naver.dispatch_order(
+                product_order_id=order.order_id,
+                courier_code=dispatch_rec.courier_code,
+                tracking_number=dispatch_rec.tracking_number,
+                live_request=use_live,
+            )
+            notified = bool(res.get("notified"))
+        else:
+            res = self.coupang.dispatch_order(
+                order_id=order.order_id,
+                courier_code=dispatch_rec.courier_code,
+                tracking_number=dispatch_rec.tracking_number,
+                live_request=use_live,
+            )
+            notified = bool(res.get("notified"))
+
+        dispatch_rec.marketplace_notified = notified
+        dispatch_rec.dispatched_at = utc_now()
+        return dispatch_rec
 
 
 class OrderFulfillmentOrchestrator:
@@ -314,7 +343,60 @@ class OrderFulfillmentOrchestrator:
         self.sync_service = SyncService(settings=self.settings, repo=self.repo)
         self.purchaser = ChinaAutoPurchaser(settings=self.settings)
         self.forwarder = ForwarderAndCustomsClient(settings=self.settings)
+        self.tracker = DomesticTrackingClient(settings=self.settings)
         self.dispatcher = DomesticMarketplaceDispatcher(settings=self.settings, repo=self.repo)
+
+    def _apply_dispatch_gate(
+        self,
+        order: OrderRecord,
+        simulate_pickup: bool = True,
+        live_request: bool = False,
+    ) -> OrderRecord:
+        """Enforce DispatchPolicy (anti-fake-tracking gate) before sending invoice to marketplace."""
+        if not order.domestic_dispatch:
+            order.domestic_dispatch = self.dispatcher.assign_pre_tracking()
+            order.tracking_number = order.domestic_dispatch.tracking_number
+
+        disp = order.domestic_dispatch
+        policy = order.dispatch_policy
+
+        if policy == DispatchPolicy.AFTER_CUSTOMS_CLEARANCE:
+            if not order.customs or order.customs.clearance_status != "CLEARED":
+                order.hold_reason = "세관 반출(통관완료) 확인 대기중"
+                self.repo.save_order(order)
+                return order
+
+        if policy == DispatchPolicy.AFTER_COURIER_PICKUP:
+            snap = self.tracker.track(
+                courier_code=disp.courier_code,
+                tracking_number=disp.tracking_number,
+                simulate_pickup=simulate_pickup,
+            )
+            disp.courier_picked_up = snap.picked_up
+            disp.tracking_status = snap.status_text
+            if not snap.picked_up:
+                order.hold_reason = "가송장 방지: 국내 택배사 집하(인수) 스캔 대기중"
+                _append_event(
+                    order,
+                    FulfillmentStage.AWAITING_COURIER_PICKUP,
+                    f"배대지 선채번 송장 확보({disp.courier_name} {disp.tracking_number}) — 집하 스캔 대기",
+                )
+                self.repo.save_order(order)
+                return order
+
+        order.hold_reason = ""
+        order.domestic_dispatch = self.dispatcher.notify_marketplace(
+            order=order,
+            dispatch_rec=disp,
+            live_request=live_request,
+        )
+        _append_event(
+            order,
+            FulfillmentStage.DOMESTIC_DISPATCHED,
+            f"국내 택배 인계 및 {order.marketplace.value} 실발송 등록 완료 ({disp.courier_name} {disp.tracking_number})",
+        )
+        self.repo.save_order(order)
+        return order
 
     def fulfill_order(
         self,
@@ -322,6 +404,8 @@ class OrderFulfillmentOrchestrator:
         observed_price_cny: float | None = None,
         observed_in_stock: bool = True,
         force_approve_cap: bool = False,
+        dispatch_policy: DispatchPolicy | None = None,
+        simulate_pickup: bool = True,
     ) -> OrderRecord:
         """Execute all pending fulfillment stages for an order until dispatched or held."""
         order = self.repo.get_order(order_id)
@@ -332,6 +416,8 @@ class OrderFulfillmentOrchestrator:
         if not product:
             raise ValueError(f"연결된 상품({order.product_id})을 찾을 수 없습니다.")
 
+        if dispatch_policy is not None:
+            order.dispatch_policy = dispatch_policy
         order.hold_reason = ""
 
         # Step 1: PCCC verification
@@ -398,16 +484,89 @@ class OrderFulfillmentOrchestrator:
                 f"{customs.customs_office} 수입통관 완료 (B/L: {customs.bl_number})",
             )
 
-        # Step 5: Domestic courier handover & marketplace tracking update
-        if order.fulfillment_status == FulfillmentStage.CUSTOMS_CLEARED.value:
-            dispatch = self.dispatcher.dispatch(order)
-            order.domestic_dispatch = dispatch
-            order.tracking_number = dispatch.tracking_number
-            _append_event(
-                order,
-                FulfillmentStage.DOMESTIC_DISPATCHED,
-                f"국내 택배 인계 및 {order.marketplace.value} 송장 등록 완료 ({dispatch.courier_name} {dispatch.tracking_number})",
-            )
+        # Step 5: Domestic courier handover & anti-fake-tracking dispatch gate
+        if order.fulfillment_status in {
+            FulfillmentStage.CUSTOMS_CLEARED.value,
+            FulfillmentStage.AWAITING_COURIER_PICKUP.value,
+        }:
+            return self._apply_dispatch_gate(order, simulate_pickup=simulate_pickup)
 
         self.repo.save_order(order)
         return order
+
+    def receive_forwarder_webhook(
+        self,
+        courier_code: str,
+        tracking_number: str,
+        order_id: str | None = None,
+        forwarder_order_id: str | None = None,
+        bl_number: str = "",
+        customs_status: str = "CLEARED",
+        simulate_pickup: bool = False,
+    ) -> OrderRecord:
+        """Ingest domestic courier tracking from forwarder webhook and run dispatch gate."""
+        order: OrderRecord | None = self.repo.get_order(order_id) if order_id else None
+        if order is None and forwarder_order_id:
+            for item in self.repo.list_orders():
+                if item.forwarder and item.forwarder.forwarder_order_id == forwarder_order_id:
+                    order = item
+                    break
+        if order is None:
+            raise ValueError("배대지 웹훅과 매칭되는 주문을 찾을 수 없습니다.")
+
+        if order.forwarder:
+            order.forwarder.status = "DOMESTIC_TRACKING_ISSUED"
+        if bl_number or customs_status:
+            order.customs = CustomsClearanceRecord(
+                bl_number=bl_number or (order.customs.bl_number if order.customs else f"KRBL{uuid4().hex[:9].upper()}"),
+                pccc=order.pccc,
+                clearance_status=customs_status,
+                cleared_at=utc_now() if customs_status == "CLEARED" else None,
+            )
+
+        order.domestic_dispatch = self.dispatcher.assign_pre_tracking(
+            courier_code=courier_code,
+            tracking_number=tracking_number,
+        )
+        order.tracking_number = tracking_number
+        _append_event(
+            order,
+            FulfillmentStage.CUSTOMS_CLEARED if customs_status == "CLEARED" else FulfillmentStage.FORWARDER_SUBMITTED,
+            f"배대지 국내 송장 수신 ({order.domestic_dispatch.courier_name} {tracking_number}, 통관: {customs_status})",
+        )
+        return self._apply_dispatch_gate(order, simulate_pickup=simulate_pickup)
+
+    def check_tracking_and_dispatch(
+        self,
+        order_id: str,
+        simulate_pickup: bool = True,
+        simulate_delivered: bool = False,
+    ) -> tuple[OrderRecord, DomesticTrackingSnapshot]:
+        """Poll domestic courier tracking and auto-dispatch to marketplace once picked up."""
+        order = self.repo.get_order(order_id)
+        if not order:
+            raise ValueError(f"주문을 찾을 수 없습니다: {order_id}")
+        if not order.domestic_dispatch:
+            order.domestic_dispatch = self.dispatcher.assign_pre_tracking()
+            order.tracking_number = order.domestic_dispatch.tracking_number
+
+        disp = order.domestic_dispatch
+        snap = self.tracker.track(
+            courier_code=disp.courier_code,
+            tracking_number=disp.tracking_number,
+            simulate_pickup=simulate_pickup,
+            simulate_delivered=simulate_delivered,
+        )
+        disp.courier_picked_up = snap.picked_up
+        disp.tracking_status = snap.status_text
+
+        if snap.picked_up and not disp.marketplace_notified:
+            order.hold_reason = ""
+            order.domestic_dispatch = self.dispatcher.notify_marketplace(order, disp)
+            _append_event(
+                order,
+                FulfillmentStage.DOMESTIC_DISPATCHED,
+                f"택배 집하 확인({snap.status_text}) → {order.marketplace.value} 송장 자동 등록 완료",
+            )
+        self.repo.save_order(order)
+        return order, snap

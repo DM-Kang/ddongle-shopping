@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 import httpx
 from pydantic import BaseModel, Field
@@ -25,6 +25,7 @@ from shared.schemas import (
     BusinessModel,
     ChinaPlatform,
     ComplianceStatus,
+    DispatchPolicy,
     MarketplaceType,
     ReviewStatus,
 )
@@ -64,6 +65,7 @@ class AutoSourceRequest(BaseModel):
     )
     max_items: int = Field(default=3, ge=1, le=20)
     min_seller_score: float = Field(default=60.0, ge=0.0, le=100.0)
+    min_price_krw: int = Field(default=0, ge=0)
     allow_duplicates: bool = False
 
 
@@ -109,6 +111,7 @@ class CollectOrderRequest(BaseModel):
     pccc: str = "P123456789012"
     quantity: int = Field(default=1, ge=1, le=50)
     shipping_address: str = "서울특별시 강남구 테헤란로 152"
+    dispatch_policy: DispatchPolicy = DispatchPolicy.AFTER_COURIER_PICKUP
     auto_fulfill: bool = False
 
 
@@ -118,6 +121,27 @@ class FulfillOrderRequest(BaseModel):
     observed_price_cny: float | None = Field(default=None, gt=0)
     observed_in_stock: bool = True
     force_approve_cap: bool = False
+    dispatch_policy: DispatchPolicy | None = None
+    simulate_pickup: bool = True
+
+
+class ForwarderWebhookRequest(BaseModel):
+    """Inbound webhook from freight forwarder (배대지) providing Korean courier tracking."""
+
+    order_id: str | None = None
+    forwarder_order_id: str | None = None
+    courier_code: str = "CJ"
+    tracking_number: str
+    bl_number: str = ""
+    customs_status: str = "CLEARED"
+    simulate_pickup: bool = False
+
+
+class TrackOrderRequest(BaseModel):
+    """Trigger domestic courier tracking check and auto-dispatch if picked up."""
+
+    simulate_pickup: bool = True
+    simulate_delivered: bool = False
 
 
 class UpdateOrderPCCCRequest(BaseModel):
@@ -227,6 +251,7 @@ def create_app(
             target_markets=req.target_markets,
             max_items=req.max_items,
             min_seller_score=req.min_seller_score,
+            min_price_krw=req.min_price_krw,
             allow_duplicates=req.allow_duplicates,
         )
 
@@ -334,6 +359,7 @@ def create_app(
                     "pccc": req.pccc,
                     "quantity": req.quantity,
                     "shipping_address": req.shipping_address,
+                    "dispatch_policy": req.dispatch_policy.value,
                 },
             )
         except ValueError as exc:
@@ -354,6 +380,45 @@ def create_app(
                 observed_price_cny=req.observed_price_cny,
                 observed_in_stock=req.observed_in_stock,
                 force_approve_cap=req.force_approve_cap,
+                dispatch_policy=req.dispatch_policy,
+                simulate_pickup=req.simulate_pickup,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return order.model_dump(mode="json")
+
+    @application.post("/api/orders/{order_id}/track")
+    def track_order_and_dispatch(order_id: str, req: TrackOrderRequest) -> dict[str, Any]:
+        try:
+            order, snap = fulfillment_orchestrator.check_tracking_and_dispatch(
+                order_id=order_id,
+                simulate_pickup=req.simulate_pickup,
+                simulate_delivered=req.simulate_delivered,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {
+            "order": order.model_dump(mode="json"),
+            "tracking": snap.model_dump(mode="json"),
+        }
+
+    @application.post("/api/webhooks/forwarder")
+    def forwarder_webhook(
+        req: ForwarderWebhookRequest,
+        x_forwarder_secret: str = Header(default=""),
+    ) -> dict[str, Any]:
+        expected = cfg.forwarder_webhook_secret
+        if expected and x_forwarder_secret != expected:
+            raise HTTPException(status_code=401, detail="배대지 웹훅 시크릿이 일치하지 않습니다.")
+        try:
+            order = fulfillment_orchestrator.receive_forwarder_webhook(
+                order_id=req.order_id,
+                forwarder_order_id=req.forwarder_order_id,
+                courier_code=req.courier_code,
+                tracking_number=req.tracking_number,
+                bl_number=req.bl_number,
+                customs_status=req.customs_status,
+                simulate_pickup=req.simulate_pickup,
             )
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc

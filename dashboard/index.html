@@ -88,7 +88,7 @@
       font-weight: 700;
     }
     .PASS, .APPROVED, .SYNCED, .DOMESTIC_DISPATCHED, .CONNECTED { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
-    .REVIEW, .PENDING_REVIEW, .NEW, .PCCC_VERIFIED, .CHINA_PURCHASED, .FORWARDER_SUBMITTED, .CUSTOMS_CLEARED, .CONFIGURED { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+    .REVIEW, .PENDING_REVIEW, .NEW, .PCCC_VERIFIED, .CHINA_PURCHASED, .FORWARDER_SUBMITTED, .CUSTOMS_CLEARED, .AWAITING_COURIER_PICKUP, .CONFIGURED { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
     .BLOCK, .REJECTED, .FAILED, .HOLD_INVALID_PCCC, .HOLD_OUT_OF_STOCK, .HOLD_NEGATIVE_MARGIN, .HOLD_APPROVAL_REQUIRED, .DISCONNECTED, .EXPIRED, .ERROR { background: rgba(239, 68, 68, 0.2); color: #f87171; }
     .conn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
     .conn-meta { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 12px; color: #cbd5e1; margin-top: 10px; }
@@ -199,6 +199,10 @@
           <label for="auto-min-score">최소 판매자 점수 (0~100)</label>
           <input id="auto-min-score" type="number" min="0" max="100" value="70" style="width:140px" />
         </div>
+        <div class="field">
+          <label for="auto-min-price">최소 판매가 (원, 0=제한없음)</label>
+          <input id="auto-min-price" type="number" step="1000" min="0" value="20000" style="width:155px" />
+        </div>
         <button class="btn-primary" onclick="runAutoSource()">자동 소싱 실행</button>
       </div>
 
@@ -272,6 +276,14 @@
         <div class="field">
           <label for="order-qty">주문 수량</label>
           <input id="order-qty" type="number" min="1" max="20" value="1" style="width:80px;" />
+        </div>
+        <div class="field">
+          <label for="order-dispatch-policy">발송 타이밍 정책 (가송장 방지)</label>
+          <select id="order-dispatch-policy">
+            <option value="AFTER_COURIER_PICKUP">집하 스캔 후 발송 (권장)</option>
+            <option value="AFTER_CUSTOMS_CLEARANCE">세관 반출 후 발송</option>
+            <option value="IMMEDIATE">배대지 송장 즉시 발송</option>
+          </select>
         </div>
         <button class="btn-ghost" onclick="collectOrder(false)">주문 수집</button>
         <button class="btn-primary" onclick="collectOrder(true)">주문 수집 + 즉시 자동발주·배송</button>
@@ -366,10 +378,18 @@
         window._ordersById[o.order_id] = o;
         const cnInfo = o.china_purchase ? `${o.china_purchase.china_order_id} (${o.china_purchase.paid_cny} CNY)` : '-';
         const fwdInfo = o.forwarder ? o.forwarder.forwarder_order_id : '-';
-        const domInfo = o.domestic_dispatch ? `${o.domestic_dispatch.courier_name} ${o.domestic_dispatch.tracking_number}` : '-';
+        const domInfo = o.domestic_dispatch
+          ? `${o.domestic_dispatch.courier_name} ${o.domestic_dispatch.tracking_number} (${o.domestic_dispatch.tracking_status})`
+          : '-';
         const holdNote = o.hold_reason ? `<br><small style="color:#f87171">${o.hold_reason}</small>` : '';
         const fixBtn = o.fulfillment_status === 'HOLD_INVALID_PCCC'
           ? `<button class="btn-ghost" onclick='fixOrderPccc(${JSON.stringify(o.order_id)})'>통관부호 수정</button>`
+          : '';
+        const pickupBtn = o.fulfillment_status === 'AWAITING_COURIER_PICKUP'
+          ? `<button class="btn-ok" onclick='trackOrder(${JSON.stringify(o.order_id)}, true)'>집하확인·발송</button>`
+          : '';
+        const webhookBtn = (o.fulfillment_status === 'FORWARDER_SUBMITTED' || o.fulfillment_status === 'CHINA_PURCHASED')
+          ? `<button class="btn-ghost" onclick='simulateForwarderWebhook(${JSON.stringify(o.order_id)})'>배대지송장 수신</button>`
           : '';
         const tr = document.createElement('tr');
         tr.innerHTML = `
@@ -380,6 +400,8 @@
           <td><small>CN: ${cnInfo}<br>배대지: ${fwdInfo}<br>국내: ${domInfo}</small></td>
           <td>
             <button class="btn-primary" onclick='fulfillOrder(${JSON.stringify(o.order_id)})'>자동발주·배송</button>
+            ${webhookBtn}
+            ${pickupBtn}
             ${fixBtn}
             <button class="btn-ghost" onclick='showOrderTimeline(${JSON.stringify(o.order_id)})'>로그</button>
           </td>
@@ -425,6 +447,7 @@
       const target_margin_rate = parseFloat(document.getElementById('auto-margin-rate').value || '0.3');
       const max_items = parseInt(document.getElementById('auto-max-items').value || '3', 10);
       const min_seller_score = parseFloat(document.getElementById('auto-min-score').value || '70');
+      const min_price_krw = parseInt(document.getElementById('auto-min-price').value || '0', 10);
 
       showSourcingStatus('국내 트렌드 키워드 분석 및 중국 소싱 후보 자동 수집 중...');
       const res = await fetch('/api/pipeline/auto-source', {
@@ -436,7 +459,8 @@
           business_model,
           target_margin_rate,
           max_items,
-          min_seller_score
+          min_seller_score,
+          min_price_krw
         })
       });
       const data = await res.json();
@@ -612,11 +636,12 @@
       const buyer_name = document.getElementById('order-buyer').value.trim() || '김동글';
       const pccc = document.getElementById('order-pccc').value.trim();
       const quantity = parseInt(document.getElementById('order-qty').value || '1', 10);
+      const dispatch_policy = document.getElementById('order-dispatch-policy').value;
 
       const res = await fetch('/api/orders/collect', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({marketplace, buyer_name, pccc, quantity, auto_fulfill: autoFulfill})
+        body: JSON.stringify({marketplace, buyer_name, pccc, quantity, dispatch_policy, auto_fulfill: autoFulfill})
       });
       const data = await res.json();
       if (!res.ok) {
@@ -640,6 +665,37 @@
         return;
       }
       showOrderStatus(`[처리 결과] ${ord.order_id} → ${ord.fulfillment_status}${ord.tracking_number ? ' (송장: ' + ord.tracking_number + ')' : ''}`);
+      await refreshAll();
+    }
+
+    async function trackOrder(orderId, simulatePickup) {
+      const res = await fetch(`/api/orders/${orderId}/track`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({simulate_pickup: simulatePickup})
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || '배송추적 실패'); return; }
+      showOrderStatus(`[배송추적] ${data.order.order_id} → ${data.tracking.status_text} (${data.order.fulfillment_status})`);
+      await refreshAll();
+    }
+
+    async function simulateForwarderWebhook(orderId) {
+      const tracking = '68' + String(Math.floor(1000000000 + Math.random() * 8999999999));
+      const res = await fetch('/api/webhooks/forwarder', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          order_id: orderId,
+          courier_code: 'CJ',
+          tracking_number: tracking,
+          customs_status: 'CLEARED',
+          simulate_pickup: false
+        })
+      });
+      const ord = await res.json();
+      if (!res.ok) { alert(ord.detail || '배대지 웹훅 처리 실패'); return; }
+      showOrderStatus(`[배대지 송장 수신] ${ord.order_id} → ${ord.fulfillment_status} (${ord.tracking_number})`);
       await refreshAll();
     }
 

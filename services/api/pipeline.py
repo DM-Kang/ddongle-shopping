@@ -144,6 +144,7 @@ class SourcingPipelineOrchestrator:
         target_markets: list[MarketplaceType] | None = None,
         max_items: int = 3,
         min_seller_score: float = 60.0,
+        min_price_krw: int = 0,
         allow_duplicates: bool = False,
     ) -> dict[str, Any]:
         """Automatically discover trending keywords, fetch China suppliers, and queue products."""
@@ -161,6 +162,7 @@ class SourcingPipelineOrchestrator:
         processed: list[CanonicalProduct] = []
         skipped_duplicates = 0
         filtered_low_score = 0
+        filtered_low_price = 0
 
         for metric in keyword_metrics:
             if len(processed) >= max_items:
@@ -184,6 +186,16 @@ class SourcingPipelineOrchestrator:
                 if cand.seller.score < min_seller_score:
                     filtered_low_score += 1
                     continue
+                if min_price_krw > 0:
+                    est_pricing = self.pricing.calculate(
+                        candidate=cand,
+                        marketplace=MarketplaceType.NAVER,
+                        business_model=business_model,
+                        target_margin_rate=target_margin_rate,
+                    )
+                    if est_pricing.recommended_price_krw < min_price_krw:
+                        filtered_low_price += 1
+                        continue
 
                 product = self.process_candidate(
                     candidate=cand,
@@ -203,5 +215,6 @@ class SourcingPipelineOrchestrator:
             "processed_count": len(processed),
             "skipped_duplicates": skipped_duplicates,
             "filtered_low_score": filtered_low_score,
+            "filtered_low_price": filtered_low_price,
             "blocked_count": blocked_count,
         }

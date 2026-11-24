@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from services.api.main import create_app
 from services.marketplaces.coupang import CoupangWingAdapter
+from services.marketplaces.naver import NaverSmartStoreAdapter
 from services.sync.monitor import SyncService
 from shared.config import Settings
 from shared.storage import ProductRepository
@@ -198,6 +199,91 @@ class MarketplacesSyncAndApiTests(unittest.TestCase):
         ).json()
         self.assertEqual(halted["fulfillment_status"], "HOLD_NEGATIVE_MARGIN")
         self.assertIsNone(halted["china_purchase"])
+
+    def test_forwarder_webhook_and_anti_fake_tracking_pickup_gate(self) -> None:
+        proc = self.client.post(
+            "/api/pipeline/process",
+            json={"source_url": "https://detail.1688.com/offer/741239851201.html"},
+        )
+        pid = proc.json()["product_id"]
+        self.client.post(f"/api/products/{pid}/review", json={"decision": "APPROVED"})
+        self.client.post(f"/api/products/{pid}/publish", json={"marketplaces": ["NAVER"]})
+
+        # Create order with AFTER_COURIER_PICKUP policy.
+        order = self.client.post(
+            "/api/orders/collect",
+            json={
+                "marketplace": "NAVER",
+                "buyer_name": "김구매",
+                "pccc": "P123456789012",
+                "dispatch_policy": "AFTER_COURIER_PICKUP",
+                "auto_fulfill": False,
+            },
+        ).json()["orders"][0]
+        oid = order["order_id"]
+
+        # Fulfill with simulate_pickup=False -> must hold at AWAITING_COURIER_PICKUP (no fake tracking sent).
+        held = self.client.post(
+            f"/api/orders/{oid}/fulfill",
+            json={"simulate_pickup": False},
+        ).json()
+        self.assertEqual(held["fulfillment_status"], "AWAITING_COURIER_PICKUP")
+        self.assertFalse(held["domestic_dispatch"]["marketplace_notified"])
+
+        # Forwarder webhook updates domestic tracking number; still waits if not picked up yet.
+        hook = self.client.post(
+            "/api/webhooks/forwarder",
+            json={
+                "order_id": oid,
+                "courier_code": "CJ",
+                "tracking_number": "680011223344",
+                "customs_status": "CLEARED",
+                "simulate_pickup": False,
+            },
+        )
+        self.assertEqual(hook.status_code, 200)
+        self.assertEqual(hook.json()["tracking_number"], "680011223344")
+        self.assertEqual(hook.json()["fulfillment_status"], "AWAITING_COURIER_PICKUP")
+
+        # Once courier pickup scan is detected via /track, marketplace dispatch fires automatically.
+        tracked = self.client.post(
+            f"/api/orders/{oid}/track",
+            json={"simulate_pickup": True},
+        )
+        self.assertEqual(tracked.status_code, 200)
+        self.assertTrue(tracked.json()["tracking"]["picked_up"])
+        self.assertEqual(tracked.json()["order"]["fulfillment_status"], "DOMESTIC_DISPATCHED")
+        self.assertTrue(tracked.json()["order"]["domestic_dispatch"]["marketplace_notified"])
+
+    def test_min_price_filter_and_marketplace_dispatch_payloads(self) -> None:
+        filtered = self.client.post(
+            "/api/pipeline/auto-source",
+            json={"min_price_krw": 999999, "max_items": 3},
+        ).json()
+        self.assertEqual(filtered["processed_count"], 0)
+        self.assertGreaterEqual(filtered["filtered_low_price"], 1)
+
+        naver_res = NaverSmartStoreAdapter(settings=self.settings).dispatch_order(
+            product_order_id="ORD_NV_1",
+            courier_code="CJ",
+            tracking_number="680011223344",
+        )
+        self.assertTrue(naver_res["notified"])
+        self.assertEqual(
+            naver_res["payload"]["dispatchProductOrders"][0]["deliveryCompanyCode"],
+            "CJGLS",
+        )
+
+        coupang_res = CoupangWingAdapter(settings=self.settings).dispatch_order(
+            order_id="ORD_CP_1",
+            courier_code="HANJIN",
+            tracking_number="410099887766",
+        )
+        self.assertTrue(coupang_res["notified"])
+        self.assertEqual(
+            coupang_res["payload"]["orderSheetInvoiceApplyDtos"][0]["deliveryCompanyCode"],
+            "HANJIN",
+        )
 
 
 if __name__ == "__main__":
