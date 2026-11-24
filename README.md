@@ -1,4 +1,4 @@
-# KR Sourcing Automation
+# ddongle-shopping
 
 중국 이커머스 플랫폼(1688, 타오바오, 티몰, 알리익스프레스 등)에서 한국 시장에 경쟁력 있는 상품을 발굴·검증·현지화하여 **네이버 스마트스토어, 쿠팡** 등 국내 오픈마켓에 자동으로 등록하고 운영하기 위한 소싱/리셀링 자동화 시스템 설계 저장소입니다.
 
@@ -14,7 +14,7 @@
 ## 디렉토리 구조
 
 ```text
-kr-sourcing-automation/
+ddongle-shopping/
 ├── docs/
 │   ├── ARCHITECTURE.md         # 전체 시스템 아키텍처, 모듈 설계, 데이터 모델, 구현 로드맵
 │   └── MARKET_COMPLIANCE.md    # KC인증, 지재권, 관세/통관 및 마켓별 등록 정책 체크리스트
