@@ -891,7 +891,8 @@
             <div class="field"><label>Naver Client Secret (bcrypt salt)</label><input id="cred-NAVER-client_secret" type="password" placeholder="$2a$04$..." /></div>
           `;
           actionHtml = `
-            <button class="btn-primary" onclick="saveAndTestNaver()">키 저장 & bcrypt 연결 테스트</button>
+            <button class="btn-primary" onclick="saveAndTestNaver(true)">키 저장 & 실서버(Live) 인증 테스트</button>
+            <button class="btn-ghost" onclick="saveAndTestNaver(false)">시뮬레이션 테스트</button>
             <a href="/auth/naver/start" target="_blank"><button type="button" class="btn-ghost">OAuth 동의창 연결</button></a>
           `;
         } else if (c.platform === 'COUPANG') {
@@ -901,7 +902,8 @@
             <div class="field"><label>Secret Key</label><input id="cred-COUPANG-secret_key" type="password" placeholder="Coupang Secret Key" /></div>
           `;
           actionHtml = `
-            <button class="btn-primary" onclick="saveAndTestCoupang()">키 저장 & 출고지/반품지 동기화</button>
+            <button class="btn-primary" onclick="saveAndTestCoupang(true)">키 저장 & 실서버 출고지 동기화</button>
+            <button class="btn-ghost" onclick="saveAndTestCoupang(false)">시뮬레이션 테스트</button>
           `;
         } else {
           fieldsHtml = `
@@ -915,8 +917,11 @@
           `;
         }
 
+        const verifyState = c.metadata?.live_verified
+          ? '<span class="badge CONNECTED">실서버 인증 완료</span>'
+          : (c.status === 'CONNECTED' ? '<span class="badge CONFIGURED">시뮬레이션 확인됨 (실서버 미확인)</span>' : '');
         const metaPreview = Object.keys(c.metadata || {}).length
-          ? `<div class="conn-meta"><strong>연동 상세:</strong> <code>${JSON.stringify(c.metadata)}</code></div>`
+          ? `<div class="conn-meta">${verifyState} <code>${JSON.stringify(c.metadata)}</code></div>`
           : '';
 
         card.innerHTML = `
@@ -952,7 +957,7 @@
       }
     }
 
-    async function saveAndTestNaver() {
+    async function saveAndTestNaver(liveRequest = true) {
       const client_id = document.getElementById('cred-NAVER-client_id').value.trim();
       const client_secret = document.getElementById('cred-NAVER-client_secret').value.trim();
       if (client_id || client_secret) {
@@ -965,15 +970,16 @@
       const res = await fetch('/api/connections/NAVER/test', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({live_request: !window._globalDryRun})
+        body: JSON.stringify({live_request: liveRequest})
       });
       const data = await res.json();
       if (!res.ok) { alert(data.detail || '네이버 연결 실패'); return; }
-      showConnBanner(`[네이버 연결 성공] 인증방식: ${data.auth_mode} | 카테고리 수: ${data.category_count}`);
+      const modeLabel = data.live_verified ? '실서버(Live) 인증 성공' : '시뮬레이션(Dry-Run) 확인';
+      showConnBanner(`[네이버 ${modeLabel}] 인증방식: ${data.auth_mode} | 카테고리 수: ${data.category_count}`);
       await refreshAll();
     }
 
-    async function saveAndTestCoupang() {
+    async function saveAndTestCoupang(liveRequest = true) {
       const vendor_id = document.getElementById('cred-COUPANG-vendor_id').value.trim();
       const access_key = document.getElementById('cred-COUPANG-access_key').value.trim();
       const secret_key = document.getElementById('cred-COUPANG-secret_key').value.trim();
@@ -987,11 +993,12 @@
       const res = await fetch('/api/connections/COUPANG/test', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({live_request: !window._globalDryRun})
+        body: JSON.stringify({live_request: liveRequest})
       });
       const data = await res.json();
       if (!res.ok) { alert(data.detail || '쿠팡 연결 실패'); return; }
-      showConnBanner(`[쿠팡 연결 성공] 출고지 ${data.outbound_centers.length}건 · 반품지 ${data.return_centers.length}건 동기화 완료`);
+      const modeLabel = data.live_verified ? '실서버(Live) 동기화 성공' : '시뮬레이션(Dry-Run) 확인';
+      showConnBanner(`[쿠팡 ${modeLabel}] 출고지 ${data.outbound_centers.length}건 · 반품지 ${data.return_centers.length}건`);
       await refreshAll();
     }
 

@@ -3,6 +3,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import MagicMock, patch
 
 import bcrypt
 from fastapi.testclient import TestClient
@@ -113,6 +114,54 @@ class ConnectionsAndAuthTests(unittest.TestCase):
         dash = self.client.get("/")
         self.assertIn("view-connections", dash.text)
         self.assertIn("스토어/플랫폼 연동 관리", dash.text)
+
+    def test_ui_saved_credentials_drive_live_verification_and_publish(self) -> None:
+        salt = bcrypt.gensalt(rounds=4).decode("utf-8")
+        # Save Naver creds via UI endpoint (Settings.naver_client_id remains empty).
+        self.client.post(
+            "/api/connections/NAVER/credentials",
+            json={
+                "auth_mode": "client_credentials_bcrypt",
+                "credentials": {"client_id": "ui_naver_id", "client_secret": salt},
+            },
+        )
+
+        mock_token_resp = MagicMock(is_success=True)
+        mock_token_resp.json.return_value = {"access_token": "live_nv_tok_123", "expires_in": 10800}
+        mock_cats_resp = MagicMock(is_success=True)
+        mock_cats_resp.json.return_value = [{"id": "1"}, {"id": "2"}, {"id": "3"}]
+
+        # Even while global dry_run=True, live_request=True verifies against real Naver endpoints.
+        with patch("services.marketplaces.naver.httpx.post", return_value=mock_token_resp) as post_mock, \
+             patch("services.marketplaces.naver.httpx.get", return_value=mock_cats_resp):
+            live_test = self.client.post("/api/connections/NAVER/test", json={"live_request": True})
+            self.assertEqual(live_test.status_code, 200)
+            self.assertTrue(live_test.json()["live_verified"])
+            self.assertEqual(live_test.json()["category_count"], 3)
+            self.assertTrue(post_mock.called)
+
+        # Enable Naver Live + global Live, then publish using UI-saved credentials without .env keys.
+        self.client.post("/api/connections/NAVER/toggle-live", json={"live_enabled": True})
+        self.client.post("/api/settings/mode", json={"dry_run": False})
+
+        proc = self.client.post(
+            "/api/pipeline/process",
+            json={"source_url": "https://detail.1688.com/offer/741239851201.html"},
+        )
+        pid = proc.json()["product_id"]
+        self.client.post(f"/api/products/{pid}/review", json={"decision": "APPROVED"})
+
+        mock_pub_resp = MagicMock(is_success=True)
+        mock_pub_resp.json.return_value = {"smartstoreChannelProductNo": 99887766}
+        with patch("services.marketplaces.naver.httpx.post", return_value=mock_pub_resp):
+            pub = self.client.post(
+                f"/api/products/{pid}/publish",
+                json={"marketplaces": ["NAVER"]},
+            )
+        self.assertEqual(pub.status_code, 200)
+        listing = pub.json()["listings"][0]
+        self.assertFalse(listing["dry_run"])
+        self.assertEqual(listing["marketplace_product_id"], "99887766")
 
 
 if __name__ == "__main__":

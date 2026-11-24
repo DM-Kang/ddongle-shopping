@@ -69,19 +69,25 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
         out_auth = self.generate_hmac_authorization("GET", out_path, "", ak, sk)
         ret_auth = self.generate_hmac_authorization("GET", ret_path, "", ak, sk)
 
-        if live_request and not self.settings.dry_run:
+        if live_request:
             out_resp = httpx.get(
                 f"{self.WING_BASE_URL}{out_path}",
                 headers={"Authorization": out_auth},
                 timeout=10.0,
             )
-            out_resp.raise_for_status()
+            if not out_resp.is_success:
+                raise ValueError(
+                    f"쿠팡 출고지 조회 실패 ({out_resp.status_code}): {out_resp.text[:300]}"
+                )
             ret_resp = httpx.get(
                 f"{self.WING_BASE_URL}{ret_path}",
                 headers={"Authorization": ret_auth},
                 timeout=10.0,
             )
-            ret_resp.raise_for_status()
+            if not ret_resp.is_success:
+                raise ValueError(
+                    f"쿠팡 반품지 조회 실패 ({ret_resp.status_code}): {ret_resp.text[:300]}"
+                )
             outbound_centers = out_resp.json().get("data", {}).get("content", [])
             return_centers = ret_resp.json().get("data", {}).get("content", [])
             dry_run = False
@@ -99,6 +105,7 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
             "outbound_centers": outbound_centers,
             "return_centers": return_centers,
             "dry_run": dry_run,
+            "live_verified": not dry_run,
         }
         if self.repo:
             self.repo.upsert_platform_connection(
@@ -114,9 +121,20 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
             "status": "CONNECTED",
             "auth_mode": "hmac_sha256",
             "dry_run": dry_run,
+            "live_verified": not dry_run,
             "outbound_centers": outbound_centers,
             "return_centers": return_centers,
         }
+
+    def _is_platform_live_ready(self) -> tuple[bool, str, str, str]:
+        vid, ak, sk = self._resolve_credentials()
+        if self.settings.dry_run or not (vid and ak and sk):
+            return False, vid, ak, sk
+        if self.repo:
+            conn = self.repo.get_platform_connection(self.marketplace.value, include_secrets=False)
+            if conn and not conn.get("live_enabled", False):
+                return False, vid, ak, sk
+        return True, vid, ak, sk
 
     @staticmethod
     def generate_hmac_authorization(
@@ -152,7 +170,8 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
         pricing = product.pricing_by_market.get(self.marketplace.value)
         base_price = pricing.recommended_price_krw if pricing else 21900
         notice = product.product_notice or ProductNoticeBuilder.build(product)
-        vendor_id = self.settings.coupang_vendor_id or "A00000000"
+        resolved_vid, _, _ = self._resolve_credentials()
+        vendor_id = resolved_vid or "A00000000"
 
         items = []
         for opt in product.localization.normalized_options or []:
@@ -222,9 +241,8 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
         payload = self.build_payload(product)
         cat_id = str(payload["displayCategoryCode"])
 
-        if self.settings.dry_run or not (
-            self.settings.coupang_access_key and self.settings.coupang_secret_key
-        ):
+        live_ready, _, ak, sk = self._is_platform_live_ready()
+        if not live_ready:
             return MarketplacePublishResult(
                 product_id=product.product_id,
                 marketplace=self.marketplace,
@@ -239,8 +257,8 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
             method="POST",
             path=self.CREATE_PRODUCT_PATH,
             query="",
-            access_key=self.settings.coupang_access_key,
-            secret_key=self.settings.coupang_secret_key,
+            access_key=ak,
+            secret_key=sk,
         )
         resp = httpx.post(
             f"{self.WING_BASE_URL}{self.CREATE_PRODUCT_PATH}",
@@ -302,7 +320,8 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
                 }
             ],
         }
-        if not live_request or self.settings.dry_run:
+        live_ready, resolved_vid, resolved_ak, resolved_sk = self._is_platform_live_ready()
+        if not live_request or not live_ready:
             return {
                 "marketplace": self.marketplace.value,
                 "notified": True,
@@ -310,10 +329,7 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
                 "payload": payload,
             }
 
-        if not (vid and ak and sk):
-            raise ValueError("쿠팡 Vendor ID / Access Key / Secret Key가 없어 실발송 처리를 할 수 없습니다.")
-
-        auth = self.generate_hmac_authorization("POST", path, "", ak, sk)
+        auth = self.generate_hmac_authorization("POST", path, "", resolved_ak, resolved_sk)
         resp = httpx.post(
             f"{self.WING_BASE_URL}{path}",
             json=payload,

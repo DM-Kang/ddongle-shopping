@@ -95,7 +95,7 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
             ts = int(time.time() * 1000)
             sign_preview = "dry_run_bcrypt_signature"
 
-        if live_request and not self.settings.dry_run:
+        if live_request:
             resp = httpx.post(
                 self.COMMERCE_TOKEN_URL,
                 data={
@@ -108,7 +108,8 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
                 timeout=10.0,
             )
-            resp.raise_for_status()
+            if not resp.is_success:
+                raise ValueError(f"네이버 토큰 발급 실패 ({resp.status_code}): {resp.text[:300]}")
             payload = resp.json()
             access_token = payload["access_token"]
             expires_in = int(payload.get("expires_in", 10800))
@@ -132,7 +133,7 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
                 auth_mode="client_credentials_bcrypt",
                 status="CONNECTED",
                 credentials={"client_id": cid, "client_secret": csec},
-                metadata={"token_type": "SELF", "dry_run": dry_run},
+                metadata={"token_type": "SELF", "dry_run": dry_run, "live_verified": not dry_run},
                 expires_at=expires_at,
             )
 
@@ -142,6 +143,7 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
             "auth_mode": "client_credentials_bcrypt",
             "expires_at": expires_at,
             "dry_run": dry_run,
+            "live_verified": not dry_run,
             "signature_generated": bool(sign_preview),
         }
 
@@ -156,13 +158,61 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
                     headers={"Authorization": f"Bearer {token_rec['access_token']}"},
                     timeout=10.0,
                 )
-                resp.raise_for_status()
+                if not resp.is_success:
+                    raise ValueError(
+                        f"네이버 카테고리 조회 실패 ({resp.status_code}): {resp.text[:300]}"
+                    )
                 categories = resp.json()
-                token_info["category_count"] = len(categories) if isinstance(categories, list) else 0
+                count = len(categories) if isinstance(categories, list) else 0
+                token_info["category_count"] = count
+                self.repo.upsert_platform_connection(
+                    platform=self.marketplace.value,
+                    auth_mode="client_credentials_bcrypt",
+                    status="CONNECTED",
+                    metadata={"category_count": count, "live_verified": True, "dry_run": False},
+                )
         else:
             token_info["category_count"] = 4
             token_info["store_name"] = "뚱글쇼핑 스마트스토어 (Dry-Run)"
         return token_info
+
+    def _is_platform_live_ready(self) -> bool:
+        if self.settings.dry_run:
+            return False
+        if self.repo:
+            conn = self.repo.get_platform_connection(self.marketplace.value, include_secrets=False)
+            if conn and not conn.get("live_enabled", False):
+                return False
+        cid, csec = self._resolve_credentials()
+        if cid and csec:
+            return True
+        token_rec = self.repo.get_seller_token("default", self.marketplace.value) if self.repo else None
+        return bool(token_rec and not token_rec["access_token"].startswith("dry_"))
+
+    def _ensure_live_access_token(self) -> str:
+        if not self.repo:
+            raise ValueError("토큰 저장소가 초기화되지 않았습니다.")
+        token_rec = self.repo.get_seller_token("default", self.marketplace.value)
+        needs_issue = (
+            not token_rec
+            or not token_rec.get("access_token")
+            or token_rec["access_token"].startswith("dry_")
+        )
+        if not needs_issue and token_rec and token_rec.get("expires_at"):
+            try:
+                exp = datetime.fromisoformat(token_rec["expires_at"])
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
+                if exp <= datetime.now(timezone.utc) + timedelta(minutes=2):
+                    needs_issue = True
+            except ValueError:
+                needs_issue = True
+        if needs_issue:
+            self.issue_commerce_token(live_request=True)
+            token_rec = self.repo.get_seller_token("default", self.marketplace.value)
+        if not token_rec:
+            raise ValueError("네이버 판매자 토큰 발급에 실패했습니다.")
+        return token_rec["access_token"]
 
     def build_oauth_start_url(self, seller_id: str | None = None) -> tuple[str, str]:
         """Build the Naver OAuth consent redirect URL with CSRF state."""
@@ -287,7 +337,7 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
         payload = self.build_payload(product)
         cat_id = payload["originProduct"]["leafCategoryId"]
 
-        if self.settings.dry_run or not self.settings.naver_client_id:
+        if not self._is_platform_live_ready():
             return MarketplacePublishResult(
                 product_id=product.product_id,
                 marketplace=self.marketplace,
@@ -298,23 +348,11 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
                 payload=payload,
             )
 
-        # Live Commerce API hook using stored seller token.
-        token_rec = self.repo.get_seller_token("default", self.marketplace.value) if self.repo else None
-        if not token_rec:
-            return MarketplacePublishResult(
-                product_id=product.product_id,
-                marketplace=self.marketplace,
-                category_id=str(cat_id),
-                status=ListingStatus.FAILED,
-                dry_run=False,
-                payload=payload,
-                error_message="네이버 판매자 OAuth 토큰이 없습니다. /auth/naver/start 로 먼저 연동하세요.",
-            )
-
+        access_token = self._ensure_live_access_token()
         resp = httpx.post(
             self.COMMERCE_PRODUCTS_URL,
             json=payload,
-            headers={"Authorization": f"Bearer {token_rec['access_token']}"},
+            headers={"Authorization": f"Bearer {access_token}"},
             timeout=15.0,
         )
         if resp.is_success:
@@ -364,7 +402,7 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
                 }
             ]
         }
-        if not live_request or self.settings.dry_run:
+        if not live_request or not self._is_platform_live_ready():
             return {
                 "marketplace": self.marketplace.value,
                 "notified": True,
@@ -372,14 +410,11 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
                 "payload": payload,
             }
 
-        token_rec = self.repo.get_seller_token("default", self.marketplace.value) if self.repo else None
-        if not token_rec:
-            raise ValueError("네이버 판매자 토큰이 없어 실발송 처리를 할 수 없습니다.")
-
+        access_token = self._ensure_live_access_token()
         resp = httpx.post(
             self.COMMERCE_DISPATCH_URL,
             json=payload,
-            headers={"Authorization": f"Bearer {token_rec['access_token']}"},
+            headers={"Authorization": f"Bearer {access_token}"},
             timeout=15.0,
         )
         resp.raise_for_status()
