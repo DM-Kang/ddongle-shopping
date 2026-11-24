@@ -125,7 +125,7 @@
         <button id="nav-ops" class="mode-tab active" onclick="setMainView('operations')">운영 파이프라인</button>
         <button id="nav-conn" class="mode-tab" onclick="setMainView('connections')">스토어/플랫폼 연동 관리</button>
       </div>
-      <button class="btn-ghost" onclick="refreshAll()">새로고침</button>
+      <span id="auto-sync-indicator" style="font-size:12px;color:var(--muted);">자동 동기화</span>
     </div>
   </header>
 
@@ -331,82 +331,138 @@
   </main>
 
   <script>
+    let _isRefreshing = false;
+    let _lastProductsHash = '';
+    let _lastOrdersHash = '';
+    let _lastConnsHash = '';
+    let _selectedProductId = '';
+    let _selectedProductHash = '';
+    let _selectedOrderId = '';
+    let _selectedOrderHash = '';
+
+    function updateIframePreservingScroll(frameEl, htmlDoc) {
+      let savedY = 0;
+      try {
+        if (frameEl.contentWindow) savedY = frameEl.contentWindow.scrollY || 0;
+      } catch (_) {}
+      frameEl.onload = () => {
+        try {
+          if (savedY && frameEl.contentWindow) frameEl.contentWindow.scrollTo(0, savedY);
+        } catch (_) {}
+      };
+      frameEl.srcdoc = htmlDoc;
+    }
+
     async function refreshAll() {
-      const [summaryRes, productsRes, ordersRes, connRes] = await Promise.all([
-        fetch('/api/dashboard/summary'),
-        fetch('/api/products'),
-        fetch('/api/orders'),
-        fetch('/api/connections')
-      ]);
-      const summary = await summaryRes.json();
-      document.getElementById('kpi-pending').textContent = summary.pending_review;
-      document.getElementById('kpi-approved').textContent = summary.approved;
-      document.getElementById('kpi-blocked').textContent = summary.compliance_blocked;
-      document.getElementById('kpi-synced').textContent = summary.marketplace_synced;
+      if (_isRefreshing) return;
+      _isRefreshing = true;
+      const savedScrollX = window.scrollX;
+      const savedScrollY = window.scrollY;
+      try {
+        const [summaryRes, productsRes, ordersRes, connRes] = await Promise.all([
+          fetch('/api/dashboard/summary'),
+          fetch('/api/products'),
+          fetch('/api/orders'),
+          fetch('/api/connections')
+        ]);
+        const summary = await summaryRes.json();
+        document.getElementById('kpi-pending').textContent = summary.pending_review;
+        document.getElementById('kpi-approved').textContent = summary.approved;
+        document.getElementById('kpi-blocked').textContent = summary.compliance_blocked;
+        document.getElementById('kpi-synced').textContent = summary.marketplace_synced;
 
-      const connPayload = await connRes.json();
-      renderConnections(connPayload);
+        const connPayload = await connRes.json();
+        renderConnections(connPayload);
 
-      const products = await productsRes.json();
-      const tbody = document.getElementById('product-rows');
-      tbody.innerHTML = '';
-      for (const p of products) {
-        const naverP = p.pricing_by_market.NAVER ? p.pricing_by_market.NAVER.recommended_price_krw.toLocaleString() : '-';
-        const coupangP = p.pricing_by_market.COUPANG ? p.pricing_by_market.COUPANG.recommended_price_krw.toLocaleString() : '-';
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-          <td><strong>${p.localization.naver_title}</strong><br><small style="color:#94a3b8">${p.product_id}</small></td>
-          <td>${p.candidate.platform}</td>
-          <td><span class="badge ${p.compliance.status}">${p.compliance.status}</span></td>
-          <td>${naverP}원 / ${coupangP}원</td>
-          <td><span class="badge ${p.review_status}">${p.review_status}</span></td>
-          <td>
-            <button class="btn-ghost" onclick='inspectProduct(${JSON.stringify(p.product_id)})'>상세</button>
-            <button class="btn-ok" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "APPROVED")'>승인</button>
-            <button class="btn-danger" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "REJECTED")'>반려</button>
-            <button class="btn-primary" onclick='publishProduct(${JSON.stringify(p.product_id)})'>등록</button>
-          </td>
-        `;
-        tbody.appendChild(tr);
-      }
+        const products = await productsRes.json();
+        const prodHash = JSON.stringify(products);
+        if (prodHash !== _lastProductsHash) {
+          _lastProductsHash = prodHash;
+          const tbody = document.getElementById('product-rows');
+          tbody.innerHTML = '';
+          for (const p of products) {
+            const naverP = p.pricing_by_market.NAVER ? p.pricing_by_market.NAVER.recommended_price_krw.toLocaleString() : '-';
+            const coupangP = p.pricing_by_market.COUPANG ? p.pricing_by_market.COUPANG.recommended_price_krw.toLocaleString() : '-';
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+              <td><strong>${p.localization.naver_title}</strong><br><small style="color:#94a3b8">${p.product_id}</small></td>
+              <td>${p.candidate.platform}</td>
+              <td><span class="badge ${p.compliance.status}">${p.compliance.status}</span></td>
+              <td>${naverP}원 / ${coupangP}원</td>
+              <td><span class="badge ${p.review_status}">${p.review_status}</span></td>
+              <td>
+                <button class="btn-ghost" onclick='inspectProduct(${JSON.stringify(p.product_id)})'>상세</button>
+                <button class="btn-ok" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "APPROVED")'>승인</button>
+                <button class="btn-danger" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "REJECTED")'>반려</button>
+                <button class="btn-primary" onclick='publishProduct(${JSON.stringify(p.product_id)})'>등록</button>
+              </td>
+            `;
+            tbody.appendChild(tr);
+          }
+          if (_selectedProductId) {
+            const selected = products.find(item => item.product_id === _selectedProductId);
+            if (selected) renderDetailPanel(selected, false);
+          }
+        }
 
-      const orders = await ordersRes.json();
-      window._ordersById = {};
-      const orderBody = document.getElementById('order-rows');
-      orderBody.innerHTML = '';
-      for (const o of orders) {
-        window._ordersById[o.order_id] = o;
-        const cnInfo = o.china_purchase ? `${o.china_purchase.china_order_id} (${o.china_purchase.paid_cny} CNY)` : '-';
-        const fwdInfo = o.forwarder ? o.forwarder.forwarder_order_id : '-';
-        const domInfo = o.domestic_dispatch
-          ? `${o.domestic_dispatch.courier_name} ${o.domestic_dispatch.tracking_number} (${o.domestic_dispatch.tracking_status})`
-          : '-';
-        const holdNote = o.hold_reason ? `<br><small style="color:#f87171">${o.hold_reason}</small>` : '';
-        const fixBtn = o.fulfillment_status === 'HOLD_INVALID_PCCC'
-          ? `<button class="btn-ghost" onclick='fixOrderPccc(${JSON.stringify(o.order_id)})'>통관부호 수정</button>`
-          : '';
-        const pickupBtn = o.fulfillment_status === 'AWAITING_COURIER_PICKUP'
-          ? `<button class="btn-ok" onclick='trackOrder(${JSON.stringify(o.order_id)}, true)'>집하확인·발송</button>`
-          : '';
-        const webhookBtn = (o.fulfillment_status === 'FORWARDER_SUBMITTED' || o.fulfillment_status === 'CHINA_PURCHASED')
-          ? `<button class="btn-ghost" onclick='simulateForwarderWebhook(${JSON.stringify(o.order_id)})'>배대지송장 수신</button>`
-          : '';
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-          <td><strong>${o.order_id}</strong><br><small style="color:#94a3b8">${o.marketplace}</small></td>
-          <td>${o.option_name || '단품'} x ${o.quantity}<br><small style="color:#94a3b8">${o.paid_amount_krw.toLocaleString()}원</small></td>
-          <td>${o.buyer_name}<br><small style="color:#94a3b8">${o.pccc || '-'}</small></td>
-          <td><span class="badge ${o.fulfillment_status}">${o.fulfillment_status}</span>${holdNote}</td>
-          <td><small>CN: ${cnInfo}<br>배대지: ${fwdInfo}<br>국내: ${domInfo}</small></td>
-          <td>
-            <button class="btn-primary" onclick='fulfillOrder(${JSON.stringify(o.order_id)})'>자동발주·배송</button>
-            ${webhookBtn}
-            ${pickupBtn}
-            ${fixBtn}
-            <button class="btn-ghost" onclick='showOrderTimeline(${JSON.stringify(o.order_id)})'>로그</button>
-          </td>
-        `;
-        orderBody.appendChild(tr);
+        const orders = await ordersRes.json();
+        const ordHash = JSON.stringify(orders);
+        if (ordHash !== _lastOrdersHash) {
+          _lastOrdersHash = ordHash;
+          window._ordersById = {};
+          const orderBody = document.getElementById('order-rows');
+          orderBody.innerHTML = '';
+          for (const o of orders) {
+            window._ordersById[o.order_id] = o;
+            const cnInfo = o.china_purchase ? `${o.china_purchase.china_order_id} (${o.china_purchase.paid_cny} CNY)` : '-';
+            const fwdInfo = o.forwarder ? o.forwarder.forwarder_order_id : '-';
+            const domInfo = o.domestic_dispatch
+              ? `${o.domestic_dispatch.courier_name} ${o.domestic_dispatch.tracking_number} (${o.domestic_dispatch.tracking_status})`
+              : '-';
+            const holdNote = o.hold_reason ? `<br><small style="color:#f87171">${o.hold_reason}</small>` : '';
+            const fixBtn = o.fulfillment_status === 'HOLD_INVALID_PCCC'
+              ? `<button class="btn-ghost" onclick='fixOrderPccc(${JSON.stringify(o.order_id)})'>통관부호 수정</button>`
+              : '';
+            const pickupBtn = o.fulfillment_status === 'AWAITING_COURIER_PICKUP'
+              ? `<button class="btn-ok" onclick='trackOrder(${JSON.stringify(o.order_id)}, true)'>집하확인·발송</button>`
+              : '';
+            const webhookBtn = (o.fulfillment_status === 'FORWARDER_SUBMITTED' || o.fulfillment_status === 'CHINA_PURCHASED')
+              ? `<button class="btn-ghost" onclick='simulateForwarderWebhook(${JSON.stringify(o.order_id)})'>배대지송장 수신</button>`
+              : '';
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+              <td><strong>${o.order_id}</strong><br><small style="color:#94a3b8">${o.marketplace}</small></td>
+              <td>${o.option_name || '단품'} x ${o.quantity}<br><small style="color:#94a3b8">${o.paid_amount_krw.toLocaleString()}원</small></td>
+              <td>${o.buyer_name}<br><small style="color:#94a3b8">${o.pccc || '-'}</small></td>
+              <td><span class="badge ${o.fulfillment_status}">${o.fulfillment_status}</span>${holdNote}</td>
+              <td><small>CN: ${cnInfo}<br>배대지: ${fwdInfo}<br>국내: ${domInfo}</small></td>
+              <td>
+                <button class="btn-primary" onclick='fulfillOrder(${JSON.stringify(o.order_id)})'>자동발주·배송</button>
+                ${webhookBtn}
+                ${pickupBtn}
+                ${fixBtn}
+                <button class="btn-ghost" onclick='showOrderTimeline(${JSON.stringify(o.order_id)})'>로그</button>
+              </td>
+            `;
+            orderBody.appendChild(tr);
+          }
+          if (_selectedOrderId && window._ordersById[_selectedOrderId]) {
+            showOrderTimeline(_selectedOrderId, false);
+          }
+        }
+
+        const indicator = document.getElementById('auto-sync-indicator');
+        if (indicator) {
+          const now = new Date();
+          indicator.textContent = `자동 동기화 · ${now.toTimeString().slice(0, 8)}`;
+        }
+        requestAnimationFrame(() => {
+          if (window.scrollX !== savedScrollX || window.scrollY !== savedScrollY) {
+            window.scrollTo(savedScrollX, savedScrollY);
+          }
+        });
+      } finally {
+        _isRefreshing = false;
       }
     }
 
@@ -587,14 +643,31 @@
       </article>`;
     }
 
+    function renderDetailPanel(p, shouldScroll = true) {
+      _selectedProductId = p.product_id;
+      const pHash = JSON.stringify(p);
+      const panel = document.getElementById('detail-panel');
+      panel.style.display = 'block';
+      if (pHash !== _selectedProductHash) {
+        _selectedProductHash = pHash;
+        updateIframePreservingScroll(
+          document.getElementById('detail-report-frame'),
+          wrapPreviewDoc(buildAnalysisReportHtml(p))
+        );
+        updateIframePreservingScroll(
+          document.getElementById('detail-frame'),
+          wrapPreviewDoc(p.localization.detail_page_html)
+        );
+      }
+      if (shouldScroll) {
+        panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+
     async function inspectProduct(id) {
       const res = await fetch(`/api/products/${id}`);
       const p = await res.json();
-      const panel = document.getElementById('detail-panel');
-      panel.style.display = 'block';
-      document.getElementById('detail-report-frame').srcdoc = wrapPreviewDoc(buildAnalysisReportHtml(p));
-      document.getElementById('detail-frame').srcdoc = wrapPreviewDoc(p.localization.detail_page_html);
-      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      renderDetailPanel(p, true);
     }
 
     async function reviewProduct(id, decision) {
@@ -712,41 +785,48 @@
       await refreshAll();
     }
 
-    function showOrderTimeline(orderId) {
+    function showOrderTimeline(orderId, shouldScroll = true) {
       const o = (window._ordersById || {})[orderId];
       if (!o) return;
+      _selectedOrderId = orderId;
       const frame = document.getElementById('order-timeline-frame');
       frame.style.display = 'block';
-      const eventsHtml = (o.events || []).map(ev =>
-        `<tr><td>${escapeHtml(ev.stage)}</td><td>${escapeHtml(ev.message)}</td><td>${escapeHtml(String(ev.occurred_at || '').slice(0, 19).replace('T', ' '))}</td></tr>`
-      ).join('');
-      const reportHtml = `<article class="md-doc">
-        <header>
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <h1>주문 풀필먼트 리포트 · ${escapeHtml(o.order_id)}</h1>
-            <span class="pill pill-${escapeHtml(o.fulfillment_status)}">${escapeHtml(o.fulfillment_status)}</span>
-          </div>
-          <div style="font-size:12px;color:#475569;margin-top:4px;">
-            수취인: <strong>${escapeHtml(o.buyer_name)}</strong> · 개인통관고유부호: <strong>${escapeHtml(o.pccc)}</strong> · 배송지: ${escapeHtml(o.shipping_address)}
-          </div>
-        </header>
-        <table>
-          <thead><tr><th>구간</th><th>처리 내역</th></tr></thead>
-          <tbody>
-            <tr><td>중국 자동발주</td><td>${o.china_purchase ? `${escapeHtml(o.china_purchase.platform)} / ${escapeHtml(o.china_purchase.china_order_id)} (${o.china_purchase.paid_cny} CNY, 송장: ${escapeHtml(o.china_purchase.cn_tracking_number)})` : '미진행'}</td></tr>
-            <tr><td>배대지 접수</td><td>${o.forwarder ? `${escapeHtml(o.forwarder.forwarder_order_id)} (신고가 $${o.forwarder.declared_usd})` : '미진행'}</td></tr>
-            <tr><td>세관 통관</td><td>${o.customs ? `${escapeHtml(o.customs.customs_office)} · ${escapeHtml(o.customs.clearance_status)} (B/L: ${escapeHtml(o.customs.bl_number)})` : '미진행'}</td></tr>
-            <tr><td>국내 택배</td><td>${o.domestic_dispatch ? `${escapeHtml(o.domestic_dispatch.courier_name)} ${escapeHtml(o.domestic_dispatch.tracking_number)} (마켓 통보: ${o.domestic_dispatch.marketplace_notified ? '완료' : '대기'})` : '미진행'}</td></tr>
-          </tbody>
-        </table>
-        <h2>단계별 진행 이력</h2>
-        <table>
-          <thead><tr><th>단계</th><th>내용</th><th>시각 (UTC)</th></tr></thead>
-          <tbody>${eventsHtml}</tbody>
-        </table>
-      </article>`;
-      frame.srcdoc = wrapPreviewDoc(reportHtml);
-      frame.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const oHash = JSON.stringify(o);
+      if (oHash !== _selectedOrderHash) {
+        _selectedOrderHash = oHash;
+        const eventsHtml = (o.events || []).map(ev =>
+          `<tr><td>${escapeHtml(ev.stage)}</td><td>${escapeHtml(ev.message)}</td><td>${escapeHtml(String(ev.occurred_at || '').slice(0, 19).replace('T', ' '))}</td></tr>`
+        ).join('');
+        const reportHtml = `<article class="md-doc">
+          <header>
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <h1>주문 풀필먼트 리포트 · ${escapeHtml(o.order_id)}</h1>
+              <span class="pill pill-${escapeHtml(o.fulfillment_status)}">${escapeHtml(o.fulfillment_status)}</span>
+            </div>
+            <div style="font-size:12px;color:#475569;margin-top:4px;">
+              수취인: <strong>${escapeHtml(o.buyer_name)}</strong> · 개인통관고유부호: <strong>${escapeHtml(o.pccc)}</strong> · 배송지: ${escapeHtml(o.shipping_address)}
+            </div>
+          </header>
+          <table>
+            <thead><tr><th>구간</th><th>처리 내역</th></tr></thead>
+            <tbody>
+              <tr><td>중국 자동발주</td><td>${o.china_purchase ? `${escapeHtml(o.china_purchase.platform)} / ${escapeHtml(o.china_purchase.china_order_id)} (${o.china_purchase.paid_cny} CNY, 송장: ${escapeHtml(o.china_purchase.cn_tracking_number)})` : '미진행'}</td></tr>
+              <tr><td>배대지 접수</td><td>${o.forwarder ? `${escapeHtml(o.forwarder.forwarder_order_id)} (신고가 $${o.forwarder.declared_usd})` : '미진행'}</td></tr>
+              <tr><td>세관 통관</td><td>${o.customs ? `${escapeHtml(o.customs.customs_office)} · ${escapeHtml(o.customs.clearance_status)} (B/L: ${escapeHtml(o.customs.bl_number)})` : '미진행'}</td></tr>
+              <tr><td>국내 택배</td><td>${o.domestic_dispatch ? `${escapeHtml(o.domestic_dispatch.courier_name)} ${escapeHtml(o.domestic_dispatch.tracking_number)} (마켓 통보: ${o.domestic_dispatch.marketplace_notified ? '완료' : '대기'})` : '미진행'}</td></tr>
+            </tbody>
+          </table>
+          <h2>단계별 진행 이력</h2>
+          <table>
+            <thead><tr><th>단계</th><th>내용</th><th>시각 (UTC)</th></tr></thead>
+            <tbody>${eventsHtml}</tbody>
+          </table>
+        </article>`;
+        updateIframePreservingScroll(frame, wrapPreviewDoc(reportHtml));
+      }
+      if (shouldScroll) {
+        frame.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     }
 
     function setMainView(view) {
@@ -774,7 +854,27 @@
         modeBtn.className = payload.global_dry_run ? 'btn-primary' : 'btn-danger';
       }
 
+      const connHash = JSON.stringify(payload);
+      if (connHash === _lastConnsHash) {
+        return;
+      }
+      _lastConnsHash = connHash;
+
+      // Preserve any unsaved text drafts and cursor focus across background refreshes.
       const grid = document.getElementById('connections-grid');
+      const drafts = {};
+      for (const inp of grid.querySelectorAll('input[id]')) {
+        drafts[inp.id] = inp.value;
+      }
+      const activeEl = document.activeElement;
+      const activeId = (activeEl && activeEl.id && grid.contains(activeEl)) ? activeEl.id : '';
+      let selStart = null;
+      let selEnd = null;
+      if (activeId && typeof activeEl.selectionStart === 'number') {
+        selStart = activeEl.selectionStart;
+        selEnd = activeEl.selectionEnd;
+      }
+
       grid.innerHTML = '';
       for (const c of payload.connections) {
         const card = document.createElement('div');
@@ -835,6 +935,20 @@
           ${metaPreview}
         `;
         grid.appendChild(card);
+      }
+
+      for (const [inpId, val] of Object.entries(drafts)) {
+        const restored = document.getElementById(inpId);
+        if (restored) restored.value = val;
+      }
+      if (activeId) {
+        const focused = document.getElementById(activeId);
+        if (focused) {
+          focused.focus({ preventScroll: true });
+          if (selStart !== null && typeof focused.setSelectionRange === 'function') {
+            try { focused.setSelectionRange(selStart, selEnd); } catch (_) {}
+          }
+        }
       }
     }
 
@@ -940,6 +1054,12 @@
     }
 
     refreshAll();
+    setInterval(() => {
+      if (!document.hidden) refreshAll();
+    }, 5000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refreshAll();
+    });
   </script>
 </body>
 </html>
