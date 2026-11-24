@@ -17,6 +17,7 @@ from services.sync.monitor import SyncService
 from shared.config import Settings, get_settings
 from shared.schemas import (
     BusinessModel,
+    ChinaPlatform,
     ComplianceStatus,
     MarketplaceType,
     ReviewStatus,
@@ -43,6 +44,21 @@ class ProcessUrlRequest(BaseModel):
     )
     raw_title_override: str | None = None
     base_price_cny_override: float | None = Field(default=None, gt=0)
+
+
+class AutoSourceRequest(BaseModel):
+    """Request body for automated keyword-to-product sourcing pipeline."""
+
+    keywords: list[str] = Field(default_factory=list)
+    platforms: list[ChinaPlatform] = Field(default_factory=list)
+    business_model: BusinessModel = BusinessModel.BUYING_AGENCY
+    target_margin_rate: float = Field(default=0.30, ge=0.05, le=0.80)
+    target_markets: list[MarketplaceType] = Field(
+        default_factory=lambda: [MarketplaceType.NAVER, MarketplaceType.COUPANG]
+    )
+    max_items: int = Field(default=3, ge=1, le=20)
+    min_seller_score: float = Field(default=60.0, ge=0.0, le=100.0)
+    allow_duplicates: bool = False
 
 
 class ReviewDecisionRequest(BaseModel):
@@ -136,6 +152,19 @@ def create_app(
             overrides=overrides,
         )
         return product.model_dump(mode="json")
+
+    @application.post("/api/pipeline/auto-source")
+    def auto_source_pipeline(req: AutoSourceRequest) -> dict[str, Any]:
+        return orchestrator.auto_source(
+            keywords=req.keywords or None,
+            platforms=req.platforms or None,
+            business_model=req.business_model,
+            target_margin_rate=req.target_margin_rate,
+            target_markets=req.target_markets,
+            max_items=req.max_items,
+            min_seller_score=req.min_seller_score,
+            allow_duplicates=req.allow_duplicates,
+        )
 
     @application.get("/api/products")
     def list_products(

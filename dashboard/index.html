@@ -70,6 +70,10 @@
     .btn-ok { background: var(--ok); color: #052e16; }
     .btn-danger { background: var(--danger); color: #fff; }
     .btn-ghost { background: var(--surface-alt); color: var(--text); }
+    .mode-tabs { display: inline-flex; gap: 6px; background: var(--bg); padding: 4px; border-radius: 10px; border: 1px solid var(--border); }
+    .mode-tab { background: transparent; color: var(--muted); padding: 6px 12px; border-radius: 7px; font-size: 13px; }
+    .mode-tab.active { background: var(--accent); color: #0f172a; }
+    .status-banner { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.35); color: #bae6fd; font-size: 13px; display: none; }
     table { width: 100%; border-collapse: collapse; font-size: 14px; }
     th, td { padding: 12px 10px; border-bottom: 1px solid var(--border); text-align: left; }
     th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
@@ -122,8 +126,15 @@
     </section>
 
     <section class="card">
-      <h2 style="margin-top:0;font-size:16px;">신규 소싱 URL 파이프라인 실행</h2>
-      <div class="form-row">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+        <h2 style="margin:0;font-size:16px;">신규 소싱 파이프라인 실행</h2>
+        <div class="mode-tabs">
+          <button id="tab-manual" class="mode-tab active" onclick="setSourcingMode('manual')">수동 모드 (URL 입력)</button>
+          <button id="tab-auto" class="mode-tab" onclick="setSourcingMode('auto')">자동 모드 (트렌드·키워드 발굴)</button>
+        </div>
+      </div>
+
+      <div id="panel-manual" class="form-row">
         <input id="source-url" type="url" value="https://detail.1688.com/offer/741239851201.html" placeholder="1688 / 타오바오 / 알리익스프레스 URL 입력" />
         <select id="biz-model">
           <option value="buying_agency">해외구매대행</option>
@@ -132,6 +143,26 @@
         <input id="margin-rate" type="number" step="0.05" min="0.05" max="0.7" value="0.30" style="width:95px" title="목표 마진율" />
         <button class="btn-primary" onclick="runPipeline()">수집·가공 실행</button>
       </div>
+
+      <div id="panel-auto" class="form-row" style="display:none;">
+        <input id="auto-keywords" type="text" style="flex:1;min-width:260px;" placeholder="키워드 쉼표 구분 (비워두면 국내 트렌드 자동 선택)" />
+        <select id="auto-platform" title="대상 중국 플랫폼">
+          <option value="">전체 중국 플랫폼</option>
+          <option value="1688">1688</option>
+          <option value="taobao">타오바오</option>
+          <option value="aliexpress">알리익스프레스</option>
+        </select>
+        <select id="auto-biz-model">
+          <option value="buying_agency">해외구매대행</option>
+          <option value="bulk_import">사입 판매</option>
+        </select>
+        <input id="auto-margin-rate" type="number" step="0.05" min="0.05" max="0.7" value="0.30" style="width:85px" title="목표 마진율" />
+        <input id="auto-max-items" type="number" min="1" max="10" value="3" style="width:75px" title="최대 수집 개수" />
+        <input id="auto-min-score" type="number" min="0" max="100" value="70" style="width:85px" title="최소 판매자 점수" />
+        <button class="btn-primary" onclick="runAutoSource()">자동 소싱 실행</button>
+      </div>
+
+      <div id="sourcing-status" class="status-banner"></div>
     </section>
 
     <section class="card">
@@ -207,15 +238,62 @@
       }
     }
 
+    function setSourcingMode(mode) {
+      const isManual = mode === 'manual';
+      document.getElementById('panel-manual').style.display = isManual ? 'flex' : 'none';
+      document.getElementById('panel-auto').style.display = isManual ? 'none' : 'flex';
+      document.getElementById('tab-manual').classList.toggle('active', isManual);
+      document.getElementById('tab-auto').classList.toggle('active', !isManual);
+    }
+
+    function showSourcingStatus(msg) {
+      const el = document.getElementById('sourcing-status');
+      el.textContent = msg;
+      el.style.display = 'block';
+    }
+
     async function runPipeline() {
       const source_url = document.getElementById('source-url').value;
       const business_model = document.getElementById('biz-model').value;
       const target_margin_rate = parseFloat(document.getElementById('margin-rate').value || '0.3');
-      await fetch('/api/pipeline/process', {
+      const res = await fetch('/api/pipeline/process', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({source_url, business_model, target_margin_rate})
       });
+      const data = await res.json();
+      showSourcingStatus(`[수동 소싱 완료] ${data.localization.naver_title} (${data.compliance.status})`);
+      await refreshAll();
+    }
+
+    async function runAutoSource() {
+      const rawKw = document.getElementById('auto-keywords').value.trim();
+      const keywords = rawKw ? rawKw.split(',').map(s => s.trim()).filter(Boolean) : [];
+      const platform = document.getElementById('auto-platform').value;
+      const platforms = platform ? [platform] : [];
+      const business_model = document.getElementById('auto-biz-model').value;
+      const target_margin_rate = parseFloat(document.getElementById('auto-margin-rate').value || '0.3');
+      const max_items = parseInt(document.getElementById('auto-max-items').value || '3', 10);
+      const min_seller_score = parseFloat(document.getElementById('auto-min-score').value || '70');
+
+      showSourcingStatus('국내 트렌드 키워드 분석 및 중국 소싱 후보 자동 수집 중...');
+      const res = await fetch('/api/pipeline/auto-source', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          keywords,
+          platforms,
+          business_model,
+          target_margin_rate,
+          max_items,
+          min_seller_score
+        })
+      });
+      const data = await res.json();
+      const topKw = data.keyword_metrics.slice(0, 3).map(m => `${m.keyword}(${m.opportunity_score}점)`).join(', ');
+      showSourcingStatus(
+        `[자동 소싱 완료] 분석 키워드: ${topKw} | 신규 등록: ${data.processed_count}건 | 중복 스킵: ${data.skipped_duplicates}건 | 컴플라이언스 차단: ${data.blocked_count}건`
+      );
       await refreshAll();
     }
 

@@ -23,6 +23,11 @@ class DemandAnalyzer:
         self.settings = settings or get_settings()
 
     @staticmethod
+    def default_seed_keywords() -> list[str]:
+        """Return baseline Korean trend keywords when none are explicitly provided."""
+        return list(_BASELINE_KEYWORDS.keys())
+
+    @staticmethod
     def score_keyword(
         keyword: str,
         monthly_search_volume: int,

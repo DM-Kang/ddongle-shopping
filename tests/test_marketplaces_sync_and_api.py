@@ -105,6 +105,36 @@ class MarketplacesSyncAndApiTests(unittest.TestCase):
         self.assertEqual(cb.status_code, 200)
         self.assertEqual(cb.json()["seller_id"], "seller1")
 
+    def test_auto_sourcing_discovers_and_deduplicates_candidates(self) -> None:
+        dash = self.client.get("/")
+        self.assertIn("panel-manual", dash.text)
+        self.assertIn("panel-auto", dash.text)
+
+        first = self.client.post(
+            "/api/pipeline/auto-source",
+            json={
+                "keywords": [],
+                "business_model": "buying_agency",
+                "target_margin_rate": 0.30,
+                "max_items": 3,
+                "min_seller_score": 70.0,
+            },
+        )
+        self.assertEqual(first.status_code, 200)
+        body1 = first.json()
+        self.assertGreaterEqual(len(body1["keyword_metrics"]), 1)
+        self.assertEqual(body1["processed_count"], 3)
+
+        # Second run without allow_duplicates should skip already queued candidates.
+        second = self.client.post(
+            "/api/pipeline/auto-source",
+            json={"max_items": 3, "min_seller_score": 70.0},
+        )
+        self.assertEqual(second.status_code, 200)
+        body2 = second.json()
+        self.assertEqual(body2["processed_count"], 0)
+        self.assertGreaterEqual(body2["skipped_duplicates"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

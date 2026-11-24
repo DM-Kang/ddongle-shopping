@@ -10,10 +10,12 @@ from services.localization.text import TextLocalizer
 from services.marketplaces.base import CategoryMatcher, ProductNoticeBuilder
 from services.pricing.calculator import PricingCalculator
 from services.sourcing.connectors import ChinaSourcingService
+from services.sourcing.demand import DemandAnalyzer
 from shared.config import Settings, get_settings
 from shared.schemas import (
     BusinessModel,
     CanonicalProduct,
+    ChinaPlatform,
     ComplianceStatus,
     MarketplaceType,
     ReviewStatus,
@@ -34,6 +36,7 @@ class SourcingPipelineOrchestrator:
         self.settings = settings or get_settings()
         self.repo = repo or ProductRepository(settings=self.settings)
         self.sourcing = ChinaSourcingService(settings=self.settings)
+        self.demand = DemandAnalyzer(settings=self.settings)
         self.compliance = ComplianceEngine(settings=self.settings)
         self.pricing = PricingCalculator(settings=self.settings)
         self.text_localizer = TextLocalizer(settings=self.settings)
@@ -131,3 +134,74 @@ class SourcingPipelineOrchestrator:
             target_margin_rate=target_margin_rate,
             target_markets=target_markets,
         )
+
+    def auto_source(
+        self,
+        keywords: list[str] | None = None,
+        platforms: list[ChinaPlatform] | None = None,
+        business_model: BusinessModel = BusinessModel.BUYING_AGENCY,
+        target_margin_rate: float = 0.30,
+        target_markets: list[MarketplaceType] | None = None,
+        max_items: int = 3,
+        min_seller_score: float = 60.0,
+        allow_duplicates: bool = False,
+    ) -> dict[str, Any]:
+        """Automatically discover trending keywords, fetch China suppliers, and queue products."""
+        seed_keywords = [k.strip() for k in (keywords or []) if k.strip()]
+        if not seed_keywords:
+            seed_keywords = self.demand.default_seed_keywords()
+
+        keyword_metrics = self.demand.analyze_keywords(seed_keywords)
+        existing_keys = {
+            (p.candidate.platform.value, p.candidate.source_item_id)
+            for p in self.repo.list_products()
+        }
+
+        seen_in_run: set[tuple[str, str]] = set()
+        processed: list[CanonicalProduct] = []
+        skipped_duplicates = 0
+        filtered_low_score = 0
+
+        for metric in keyword_metrics:
+            if len(processed) >= max_items:
+                break
+            candidates = self.sourcing.search_candidates(
+                keyword=metric.keyword,
+                platforms=platforms,
+                limit=max_items,
+            )
+            for cand in candidates:
+                if len(processed) >= max_items:
+                    break
+                dedup_key = (cand.platform.value, cand.source_item_id)
+                if dedup_key in seen_in_run:
+                    continue
+                seen_in_run.add(dedup_key)
+
+                if not allow_duplicates and dedup_key in existing_keys:
+                    skipped_duplicates += 1
+                    continue
+                if cand.seller.score < min_seller_score:
+                    filtered_low_score += 1
+                    continue
+
+                product = self.process_candidate(
+                    candidate=cand,
+                    business_model=business_model,
+                    target_margin_rate=target_margin_rate,
+                    target_markets=target_markets,
+                )
+                existing_keys.add(dedup_key)
+                processed.append(product)
+
+        blocked_count = sum(
+            1 for p in processed if p.compliance.status == ComplianceStatus.BLOCK
+        )
+        return {
+            "keyword_metrics": [m.model_dump(mode="json") for m in keyword_metrics],
+            "processed_products": [p.model_dump(mode="json") for p in processed],
+            "processed_count": len(processed),
+            "skipped_duplicates": skipped_duplicates,
+            "filtered_low_score": filtered_low_score,
+            "blocked_count": blocked_count,
+        }
