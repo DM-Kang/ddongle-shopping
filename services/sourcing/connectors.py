@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
+from services.sourcing.ali1688_api import Ali1688CrossBorderClient
 from shared.config import Settings, get_settings
 from shared.schemas import (
     ChinaPlatform,
@@ -15,6 +16,7 @@ from shared.schemas import (
     SourceOption,
     SourcingCandidate,
 )
+from shared.storage import ProductRepository
 
 _SAMPLE_CATALOG: list[dict[str, Any]] = [
     {
@@ -158,8 +160,14 @@ def calculate_seller_reliability(
 class ChinaSourcingService:
     """Collects product candidates from Chinese platforms via API or Playwright fallback."""
 
-    def __init__(self, settings: Settings | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        repo: ProductRepository | None = None,
+    ) -> None:
         self.settings = settings or get_settings()
+        self.repo = repo
+        self.ali_1688_client = Ali1688CrossBorderClient()
 
     def _build_candidate_from_dict(
         self,
@@ -190,18 +198,55 @@ class ChinaSourcingService:
             actual_weight_kg=float(data.get("actual_weight_kg", 0.5)),
             dimensions_cm=tuple(data.get("dimensions_cm", (20.0, 15.0, 10.0))),
             image_urls=list(data.get("image_urls", [])),
+            video_url=str(data.get("video_url", "")),
             ocr_texts=list(data.get("ocr_texts", [])),
             options=options,
             seller=seller,
             raw_snapshot=dict(data),
         )
 
+    def _resolve_1688_credentials(self) -> tuple[str, str, str, bool]:
+        """Resolve (app_key, app_secret, access_token, live_ready) from DB ConnectionManager or Settings."""
+        app_key = self.settings.ali_1688_app_key
+        app_secret = self.settings.ali_1688_app_secret
+        access_token = ""
+        live_flag = not self.settings.dry_run
+
+        if self.repo:
+            conn = self.repo.get_platform_connection("1688", include_secrets=True)
+            if conn:
+                creds = conn.get("credentials", {})
+                app_key = creds.get("app_key") or app_key
+                app_secret = creds.get("app_secret") or app_secret
+                access_token = creds.get("access_token") or access_token
+                if conn.get("live_enabled"):
+                    live_flag = True
+            token_rec = self.repo.get_seller_token("default", "1688")
+            if token_rec and token_rec.get("access_token"):
+                access_token = token_rec["access_token"]
+
+        has_live_creds = bool(
+            live_flag
+            and app_key
+            and app_secret
+            and access_token
+            and not access_token.startswith("dry_")
+        )
+        return app_key, app_secret, access_token, has_live_creds
+
     def _fetch_via_official_api(self, platform: ChinaPlatform, item_id: str) -> dict[str, Any] | None:
-        """Placeholder hook for 1688/Taobao official or proxy API calls when keys exist."""
-        if platform == ChinaPlatform.ALI_1688 and self.settings.ali_1688_app_key:
-            # Live integration point for 1688 Open Platform / cross-border API.
-            with httpx.Client(timeout=10.0):
-                return None
+        """Fetch product metadata via 1688 Cross-Border Open API when live credentials/token are active."""
+        if platform == ChinaPlatform.ALI_1688:
+            app_key, app_secret, access_token, live_ready = self._resolve_1688_credentials()
+            if live_ready:
+                data = self.ali_1688_client.query_product_detail(
+                    offer_id=item_id,
+                    app_key=app_key,
+                    app_secret=app_secret,
+                    access_token=access_token,
+                )
+                data["platform"] = ChinaPlatform.ALI_1688
+                return data
         return None
 
     def fetch_by_url(
@@ -209,13 +254,11 @@ class ChinaSourcingService:
         url: str,
         overrides: dict[str, Any] | None = None,
     ) -> SourcingCandidate:
-        """Fetch product metadata from a Chinese URL, falling back to structured dry-run templates."""
+        """Fetch product metadata from a Chinese URL via Open API (when active) or dry-run templates."""
         platform = detect_platform(url)
         item_id = extract_item_id(url)
 
-        live_data = None
-        if not self.settings.dry_run:
-            live_data = self._fetch_via_official_api(platform, item_id)
+        live_data = self._fetch_via_official_api(platform, item_id)
 
         if live_data is None:
             template = dict(_SAMPLE_CATALOG[0])
@@ -239,10 +282,26 @@ class ChinaSourcingService:
         platforms: list[ChinaPlatform] | None = None,
         limit: int = 5,
     ) -> list[SourcingCandidate]:
-        """Search Chinese platforms by keyword and filter by target platforms."""
+        """Search Chinese platforms by keyword (live 1688 Cross-Border API or sample catalog)."""
         kw_lower = keyword.lower().strip()
         allowed = set(platforms) if platforms else None
         matched: list[SourcingCandidate] = []
+
+        if not allowed or ChinaPlatform.ALI_1688 in allowed:
+            app_key, app_secret, access_token, live_ready = self._resolve_1688_credentials()
+            if live_ready and keyword.strip():
+                live_items = self.ali_1688_client.keyword_query(
+                    keyword=keyword.strip(),
+                    app_key=app_key,
+                    app_secret=app_secret,
+                    access_token=access_token,
+                    limit=limit,
+                )
+                for item in live_items:
+                    item["platform"] = ChinaPlatform.ALI_1688
+                    matched.append(self._build_candidate_from_dict(item))
+                if matched:
+                    return matched[:limit]
 
         for item in _SAMPLE_CATALOG:
             if allowed and item["platform"] not in allowed:

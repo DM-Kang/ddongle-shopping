@@ -196,6 +196,38 @@ class ConnectionsAndAuthTests(unittest.TestCase):
             1001,
         )
 
+    def test_1688_live_signature_verification_and_crossborder_readiness(self) -> None:
+        self.client.post(
+            "/api/connections/1688/credentials",
+            json={
+                "auth_mode": "oauth2",
+                "credentials": {"app_key": "1000001", "app_secret": "ali_sec_test"},
+            },
+        )
+        self.repo.upsert_seller_token(
+            seller_id="default",
+            marketplace="1688",
+            access_token="live_1688_tok_999",
+            refresh_token="ref_999",
+            expires_at="2099-01-01T00:00:00+00:00",
+        )
+
+        def _fake_1688_post(url: str, data=None, **kwargs):
+            resp = MagicMock(is_success=True, status_code=200, text="")
+            if "system/currentTime" in url:
+                resp.json.return_value = {"result": 1764000000000}
+            else:
+                resp.json.return_value = {"result": {"success": True, "result": {"data": []}}}
+            return resp
+
+        with patch("services.sourcing.ali1688_api.httpx.post", side_effect=_fake_1688_post):
+            res = self.client.post("/api/connections/1688/test", json={"live_request": True})
+        self.assertEqual(res.status_code, 200)
+        meta = res.json()["connection"]["metadata"]
+        self.assertTrue(meta["live_verified"])
+        self.assertTrue(meta["crossborder_ready"])
+        self.assertEqual(meta["server_time"], 1764000000000)
+
 
 if __name__ == "__main__":
     unittest.main()

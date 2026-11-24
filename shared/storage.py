@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 import json
-import sqlite3
 from pathlib import Path
+import shutil
+import sqlite3
 from typing import Any
 
 from shared.config import Settings, get_settings
@@ -162,6 +163,36 @@ class ProductRepository:
         if not row:
             return None
         return CanonicalProduct.model_validate_json(row["payload_json"])
+
+    def find_product_by_source(
+        self,
+        platform: str,
+        source_item_id: str,
+    ) -> CanonicalProduct | None:
+        """Find the latest CanonicalProduct matching a China platform and item ID."""
+        for product in self.list_products():
+            if (
+                product.candidate.platform.value == platform
+                and product.candidate.source_item_id == source_item_id
+            ):
+                return product
+        return None
+
+    def delete_product(self, product_id: str) -> bool:
+        """Delete a CanonicalProduct, its listings/logs, and generated asset files."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM canonical_products WHERE product_id = ?",
+                (product_id,),
+            )
+            deleted = cur.rowcount > 0
+            if deleted:
+                conn.execute("DELETE FROM marketplace_listings WHERE product_id = ?", (product_id,))
+                conn.execute("DELETE FROM sync_logs WHERE product_id = ?", (product_id,))
+        if deleted:
+            assets_dir = self.settings.ensure_home_dirs() / "assets" / product_id
+            shutil.rmtree(assets_dir, ignore_errors=True)
+        return deleted
 
     def list_products(
         self,

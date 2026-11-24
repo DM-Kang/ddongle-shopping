@@ -11,6 +11,7 @@ import httpx
 
 from services.marketplaces.coupang import CoupangWingAdapter
 from services.marketplaces.naver import NaverSmartStoreAdapter
+from services.sourcing.ali1688_api import Ali1688CrossBorderClient
 from shared.config import Settings, get_settings
 from shared.security import mask_secret
 from shared.storage import ProductRepository
@@ -169,11 +170,37 @@ class ConnectionManager:
             creds = rec.get("credentials", {}) if rec else {}
             if not creds and not self._env_has_keys(code):
                 raise ValueError(f"{code} OAuth 토큰, 중계 API 키 또는 세션 쿠키를 먼저 등록하세요.")
+
+            meta: dict[str, Any] = {
+                "verified_at": datetime.now(timezone.utc).isoformat(),
+                "dry_run": not live_request,
+                "live_verified": False,
+            }
+            if live_request and code == "1688":
+                app_key = creds.get("app_key") or self.settings.ali_1688_app_key
+                app_secret = creds.get("app_secret") or self.settings.ali_1688_app_secret
+                token_rec = self.repo.get_seller_token("default", "1688")
+                access_token = (
+                    creds.get("access_token")
+                    or (token_rec.get("access_token") if token_rec else "")
+                )
+                if not app_key or not app_secret:
+                    raise ValueError("1688 실서버 인증 테스트에는 App Key와 App Secret이 필요합니다.")
+                verify_info = Ali1688CrossBorderClient().verify_credentials(
+                    app_key=app_key,
+                    app_secret=app_secret,
+                    access_token=access_token,
+                )
+                meta["live_verified"] = True
+                meta["dry_run"] = False
+                meta["server_time"] = verify_info.get("server_time", "")
+                meta["crossborder_ready"] = verify_info.get("crossborder_ready", False)
+
             updated = self.repo.upsert_platform_connection(
                 platform=code,
                 auth_mode=(rec["auth_mode"] if rec else "oauth2"),
                 status="CONNECTED",
-                metadata={"verified_at": datetime.now(timezone.utc).isoformat(), "dry_run": True},
+                metadata=meta,
             )
             return {"platform": code, "status": "CONNECTED", "connection": updated}
         raise ValueError(f"지원하지 않는 플랫폼입니다: {platform}")

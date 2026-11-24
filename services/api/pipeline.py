@@ -35,7 +35,7 @@ class SourcingPipelineOrchestrator:
     ) -> None:
         self.settings = settings or get_settings()
         self.repo = repo or ProductRepository(settings=self.settings)
-        self.sourcing = ChinaSourcingService(settings=self.settings)
+        self.sourcing = ChinaSourcingService(settings=self.settings, repo=self.repo)
         self.demand = DemandAnalyzer(settings=self.settings)
         self.compliance = ComplianceEngine(settings=self.settings)
         self.pricing = PricingCalculator(settings=self.settings)
@@ -48,10 +48,19 @@ class SourcingPipelineOrchestrator:
         business_model: BusinessModel = BusinessModel.BUYING_AGENCY,
         target_margin_rate: float = 0.30,
         target_markets: list[MarketplaceType] | None = None,
+        detail_theme: str | None = None,
+        deduplicate: bool = True,
     ) -> CanonicalProduct:
         """Transform a SourcingCandidate into a review-gated CanonicalProduct."""
         markets = target_markets or [MarketplaceType.NAVER, MarketplaceType.COUPANG]
         self.repo.save_candidate(candidate)
+
+        existing_product = (
+            self.repo.find_product_by_source(candidate.platform.value, candidate.source_item_id)
+            if deduplicate
+            else None
+        )
+        product_id = existing_product.product_id if existing_product else new_id("prd")
 
         compliance_report = self.compliance.evaluate(candidate, business_model=business_model)
         pricing_by_market = {
@@ -73,7 +82,6 @@ class SourcingPipelineOrchestrator:
             option_prices_krw=primary_pricing.option_prices_krw,
         )
 
-        product_id = new_id("prd")
         localized_content = self.image_pipeline.build_localized_content(
             product_id=product_id,
             candidate=candidate,
@@ -83,6 +91,7 @@ class SourcingPipelineOrchestrator:
             options=normalized_options,
             business_model=business_model,
             compliance=compliance_report,
+            theme=detail_theme or (existing_product.localization.detail_theme if existing_product else None),
         )
 
         matched_categories = {
@@ -125,6 +134,7 @@ class SourcingPipelineOrchestrator:
         target_margin_rate: float = 0.30,
         target_markets: list[MarketplaceType] | None = None,
         overrides: dict[str, Any] | None = None,
+        detail_theme: str | None = None,
     ) -> CanonicalProduct:
         """Collect product metadata from a Chinese URL and run the full pipeline."""
         candidate = self.sourcing.fetch_by_url(source_url, overrides=overrides)
@@ -133,6 +143,7 @@ class SourcingPipelineOrchestrator:
             business_model=business_model,
             target_margin_rate=target_margin_rate,
             target_markets=target_markets,
+            detail_theme=detail_theme,
         )
 
     def auto_source(
