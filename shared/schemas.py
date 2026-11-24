@@ -120,6 +120,7 @@ class SourcingCandidate(BaseModel):
     actual_weight_kg: float = Field(default=0.5, gt=0)
     dimensions_cm: tuple[float, float, float] = (20.0, 15.0, 10.0)
     image_urls: list[str] = Field(default_factory=list)
+    video_url: str = ""
     ocr_texts: list[str] = Field(default_factory=list)
     options: list[SourceOption] = Field(default_factory=list)
     seller: SellerReliability
@@ -205,6 +206,10 @@ class LocalizedContent(BaseModel):
     normalized_options: list[LocalizedOption] = Field(default_factory=list)
     thumbnail_path: str = ""
     image_translations: list[ImageTranslationPlan] = Field(default_factory=list)
+    detail_theme: str = "warm_living"
+    detail_copy: dict[str, Any] = Field(default_factory=dict)
+    detail_section_images: list[str] = Field(default_factory=list)
+    detail_preview_html: str = ""
     detail_page_html: str = ""
     detail_page_image_path: str = ""
 
@@ -233,6 +238,8 @@ class MarketplacePublishResult(BaseModel):
     product_id: str
     marketplace: MarketplaceType
     marketplace_product_id: str = ""
+    origin_product_id: str = ""
+    action: str = "CREATE"  # CREATE | UPDATE
     category_id: str = ""
     status: ListingStatus
     dry_run: bool = True

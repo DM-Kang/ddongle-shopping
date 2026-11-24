@@ -24,7 +24,7 @@ services:
       - ddongle-data:/data
       - ./secrets:/run/secrets:ro
     tmpfs:
-      - /tmp:size=128m,mode=1777
+      - /tmp:size=256m,mode=1777
     read_only: true
     cap_drop:
       - ALL

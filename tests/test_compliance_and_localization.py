@@ -4,9 +4,13 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from PIL import Image
+
 from services.compliance.guardrails import ComplianceEngine
+from services.localization.copy_architect import DetailCopyArchitect
 from services.localization.image_pipeline import ImageLocalizationPipeline
 from services.localization.text import TextLocalizer
+from services.localization.visual_prep import VisualPrepService
 from services.sourcing.connectors import ChinaSourcingService
 from shared.config import Settings
 from shared.schemas import BusinessModel, ComplianceStatus
@@ -78,7 +82,39 @@ class ComplianceAndLocalizationTests(unittest.TestCase):
             )
             self.assertTrue(Path(content.thumbnail_path).exists())
             self.assertTrue(Path(content.image_translations[0].output_image_path).exists())
+            self.assertEqual(len(content.detail_section_images), 5)
+            for section_path in content.detail_section_images:
+                p = Path(section_path)
+                self.assertTrue(p.exists())
+                with Image.open(p) as im:
+                    self.assertEqual(im.size[0], 860)
             self.assertIn("해외구매대행", content.detail_page_html)
+            self.assertIn("<img", content.detail_page_html)
+            self.assertIn("/api/products/prd_test123/assets/", content.detail_preview_html)
+
+    def test_copy_architect_and_visual_ocr_cleanup(self) -> None:
+        candidate = self.sourcing.fetch_by_url(
+            "https://www.aliexpress.com/item/1005006821449201.html"
+        )
+        report = self.compliance.evaluate(candidate, BusinessModel.BUYING_AGENCY)
+        naver_t, _, points, options = self.text_localizer.localize(candidate)
+        copy_data = DetailCopyArchitect().build_copy(
+            candidate=candidate,
+            naver_title=naver_t,
+            selling_points=points,
+            options=options,
+            business_model=BusinessModel.BUYING_AGENCY,
+            compliance=report,
+            use_llm=False,
+        )
+        self.assertEqual(copy_data["theme"], "outdoor_camping")
+        self.assertEqual(len(copy_data["pain_points"]), 4)
+        self.assertEqual(len(copy_data["checkpoints"]), 4)
+        self.assertTrue(copy_data["notices"]["kc_notice"])
+
+        sample = Image.new("RGB", (600, 600), color=(240, 236, 230))
+        cleaned = VisualPrepService.clean_ocr_watermark(sample)
+        self.assertEqual(cleaned.size, (600, 600))
 
 
 if __name__ == "__main__":
