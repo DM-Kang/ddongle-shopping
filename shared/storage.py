@@ -16,6 +16,7 @@ from shared.schemas import (
     MarketplacePublishResult,
     OrderRecord,
     SourcingCandidate,
+    StudioSettings,
     SyncCheckResult,
     utc_now,
 )
@@ -488,3 +489,22 @@ class ProductRepository:
                 (key,),
             ).fetchone()
         return row["value"] if row else default
+
+    def get_studio_settings(self) -> StudioSettings:
+        """Load persisted StudioSettings, seeding defaults from application Settings."""
+        raw = self.get_runtime_setting("studio_settings")
+        if raw:
+            try:
+                return StudioSettings.model_validate_json(raw)
+            except ValueError:
+                pass
+        return StudioSettings(
+            default_target_margin_rate=self.settings.default_target_margin_rate,
+            max_auto_purchase_cny=self.settings.max_auto_purchase_cny,
+            default_dispatch_policy=self.settings.default_dispatch_policy,
+        )
+
+    def save_studio_settings(self, studio: StudioSettings) -> StudioSettings:
+        """Persist StudioSettings JSON in runtime_settings."""
+        self.set_runtime_setting("studio_settings", studio.model_dump_json())
+        return studio

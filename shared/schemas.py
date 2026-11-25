@@ -279,6 +279,23 @@ class DispatchPolicy(str, Enum):
     AFTER_COURIER_PICKUP = "AFTER_COURIER_PICKUP"
 
 
+class StudioSettings(BaseModel):
+    """Persisted dashboard preferences for detail-page formats, branding, margin, and fulfillment."""
+
+    default_detail_theme: str = "auto"
+    brand_name: str = "뚱글셀렉트"
+    brand_en: str = ""
+    use_llm_copy: bool = True
+    auto_clean_ocr: bool = True
+    default_target_margin_rate: float = Field(default=0.30, ge=0.05, le=0.70)
+    default_business_model: BusinessModel = BusinessModel.BUYING_AGENCY
+    default_dispatch_policy: DispatchPolicy = DispatchPolicy.AFTER_COURIER_PICKUP
+    max_auto_purchase_cny: float = Field(default=500.0, gt=0)
+    default_as_phone: str = "010-0000-0000"
+    default_return_fee_krw: int = Field(default=5000, ge=0)
+    default_exchange_fee_krw: int = Field(default=10000, ge=0)
+
+
 class FulfillmentStage(str, Enum):
     """End-to-end order-to-delivery state machine stages."""
 

@@ -89,6 +89,7 @@ class ImageLocalizationPipeline:
         product_id: str,
         candidate: SourcingCandidate,
         theme: str = "warm_living",
+        clean_ocr: bool = True,
     ) -> list[ImageTranslationPlan]:
         """Download/prepare source images, patch Chinese OCR watermarks, and localize callouts."""
         plans: list[ImageTranslationPlan] = []
@@ -103,7 +104,7 @@ class ImageLocalizationPipeline:
             theme=theme,
             count=max(3, min(len(urls), 4)),
             allow_network=True,
-            clean_ocr=True,
+            clean_ocr=clean_ocr,
         )
 
         for idx, url in enumerate(urls[:3]):
@@ -232,6 +233,9 @@ class ImageLocalizationPipeline:
         use_llm: bool = True,
         copy_overrides: dict[str, Any] | None = None,
         studio_images: list[Path] | None = None,
+        brand_name: str | None = None,
+        brand_en: str | None = None,
+        clean_ocr: bool = True,
     ) -> tuple[dict[str, Any], list[Path], str, str]:
         """Generate structured copy + 860px section JPGs (+ optional GIF) and HTML stacks."""
         assets_dir = self._assets_dir(product_id)
@@ -245,6 +249,8 @@ class ImageLocalizationPipeline:
             theme=theme,
             use_llm=use_llm,
             overrides=copy_overrides,
+            brand_name=brand_name,
+            brand_en=brand_en,
         )
 
         visuals = studio_images
@@ -261,7 +267,7 @@ class ImageLocalizationPipeline:
                 theme=copy_data["theme"],
                 count=4,
                 allow_network=True,
-                clean_ocr=True,
+                clean_ocr=clean_ocr,
             )
 
         section_paths, engine_used, _ = self.detail_renderer.render_sections(
@@ -304,6 +310,8 @@ class ImageLocalizationPipeline:
         theme: str | None = None,
         use_llm: bool = False,
         copy_overrides: dict[str, Any] | None = None,
+        brand_name: str | None = None,
+        brand_en: str | None = None,
     ) -> CanonicalProduct:
         """Regenerate structured copy and 860px section JPGs for an existing product."""
         copy_data, section_paths, preview_html, detail_html = self.render_visual_detail_bundle(
@@ -317,6 +325,8 @@ class ImageLocalizationPipeline:
             theme=theme or product.localization.detail_theme,
             use_llm=use_llm,
             copy_overrides=copy_overrides,
+            brand_name=brand_name,
+            brand_en=brand_en,
         )
         selected_theme = str(copy_data.get("theme", "warm_living"))
         hero_path = self._assets_dir(product.product_id) / "studio_visual_1.jpg"
@@ -348,6 +358,8 @@ class ImageLocalizationPipeline:
         clean_ocr: bool = False,
         theme: str | None = None,
         copy_overrides: dict[str, Any] | None = None,
+        brand_name: str | None = None,
+        brand_en: str | None = None,
     ) -> CanonicalProduct:
         """Apply user-uploaded photos or URLs and immediately rebuild thumbnail & 860px detail pages."""
         assets_dir = self._assets_dir(product.product_id)
@@ -402,6 +414,9 @@ class ImageLocalizationPipeline:
             use_llm=False,
             copy_overrides=copy_overrides,
             studio_images=visuals,
+            brand_name=brand_name,
+            brand_en=brand_en,
+            clean_ocr=clean_ocr,
         )
         product.localization.detail_theme = str(copy_data.get("theme", selected_theme))
         product.localization.detail_copy = copy_data
@@ -423,12 +438,17 @@ class ImageLocalizationPipeline:
         business_model: BusinessModel,
         compliance: ComplianceReport,
         theme: str | None = None,
+        use_llm: bool = True,
+        clean_ocr: bool = True,
+        brand_name: str | None = None,
+        brand_en: str | None = None,
     ) -> LocalizedContent:
         """Execute full image + visual 860px detail page generation and return LocalizedContent."""
         translations = self.translate_product_images(
             product_id=product_id,
             candidate=candidate,
             theme=theme or "warm_living",
+            clean_ocr=clean_ocr,
         )
         studio_images = sorted(self._assets_dir(product_id).glob("studio_visual_*.jpg"))
 
@@ -441,8 +461,11 @@ class ImageLocalizationPipeline:
             business_model=business_model,
             compliance=compliance,
             theme=theme,
-            use_llm=True,
+            use_llm=use_llm,
             studio_images=studio_images,
+            brand_name=brand_name,
+            brand_en=brand_en,
+            clean_ocr=clean_ocr,
         )
 
         thumb_path = self.render_localized_thumbnail(

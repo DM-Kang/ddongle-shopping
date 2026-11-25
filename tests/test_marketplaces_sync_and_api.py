@@ -439,6 +439,69 @@ class MarketplacesSyncAndApiTests(unittest.TestCase):
         self.assertTrue(del_resp.json()["deleted"])
         self.assertEqual(self.client.get(f"/api/products/{pid}").status_code, 404)
 
+    def test_studio_settings_default_format_and_live_format_previews(self) -> None:
+        # 1. Verify format catalog and sample HTML previews for all 7 formats
+        fmts = self.client.get("/api/detail-formats")
+        self.assertEqual(fmts.status_code, 200)
+        fmt_body = fmts.json()
+        self.assertEqual(fmt_body["default_theme"], "auto")
+        self.assertEqual(len(fmt_body["formats"]), 7)
+
+        for item in fmt_body["formats"]:
+            prev = self.client.get(f"/api/detail-formats/{item['key']}/preview")
+            self.assertEqual(prev.status_code, 200)
+            self.assertIn("860px", prev.text)
+
+        self.assertEqual(self.client.get("/api/detail-formats/nonexistent/preview").status_code, 404)
+
+        # 2. Save custom default format, brand, and fee settings
+        save_res = self.client.post(
+            "/api/settings/studio",
+            json={
+                "default_detail_theme": "clinical_lab",
+                "brand_name": "테스트셀렉트",
+                "brand_en": "TEST LAB",
+                "use_llm_copy": False,
+                "auto_clean_ocr": False,
+                "default_target_margin_rate": 0.35,
+                "default_business_model": "buying_agency",
+                "default_dispatch_policy": "AFTER_COURIER_PICKUP",
+                "max_auto_purchase_cny": 300.0,
+                "default_as_phone": "010-7777-8888",
+                "default_return_fee_krw": 6000,
+                "default_exchange_fee_krw": 12000,
+            },
+        )
+        self.assertEqual(save_res.status_code, 200)
+        self.assertEqual(save_res.json()["default_detail_theme"], "clinical_lab")
+        self.assertEqual(save_res.json()["brand_name"], "테스트셀렉트")
+
+        # Sample preview reflects updated custom brand
+        custom_prev = self.client.get("/api/detail-formats/clinical_lab/preview")
+        self.assertEqual(custom_prev.status_code, 200)
+        self.assertIn("테스트셀렉트", custom_prev.text)
+        self.assertIn("TEST LAB", custom_prev.text)
+
+        # 3. Newly processed product automatically inherits default format & brand settings
+        proc = self.client.post(
+            "/api/pipeline/process",
+            json={"source_url": "https://detail.1688.com/offer/741239851201.html"},
+        )
+        self.assertEqual(proc.status_code, 200)
+        prod = proc.json()
+        self.assertEqual(prod["localization"]["detail_theme"], "clinical_lab")
+        self.assertEqual(prod["localization"]["detail_copy"]["comparison"]["right_title"], "테스트셀렉트")
+
+        self.client.post(f"/api/products/{prod['product_id']}/review", json={"decision": "APPROVED"})
+        pub = self.client.post(
+            f"/api/products/{prod['product_id']}/publish",
+            json={"marketplaces": ["NAVER"], "hidden_test": True},
+        )
+        self.assertEqual(pub.status_code, 200)
+        nv_payload = pub.json()["listings"][0]["payload"]["originProduct"]
+        self.assertEqual(nv_payload["detailAttribute"]["naverShoppingSearchInfo"]["brandName"], "테스트셀렉트")
+        self.assertEqual(nv_payload["deliveryInfo"]["claimDeliveryInfo"]["returnDeliveryFee"], 6000)
+
 
 if __name__ == "__main__":
     unittest.main()

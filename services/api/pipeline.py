@@ -82,6 +82,14 @@ class SourcingPipelineOrchestrator:
             option_prices_krw=primary_pricing.option_prices_krw,
         )
 
+        studio_cfg = self.repo.get_studio_settings()
+        chosen_theme = detail_theme
+        if not chosen_theme:
+            if studio_cfg.default_detail_theme and studio_cfg.default_detail_theme != "auto":
+                chosen_theme = studio_cfg.default_detail_theme
+            elif existing_product:
+                chosen_theme = existing_product.localization.detail_theme
+
         localized_content = self.image_pipeline.build_localized_content(
             product_id=product_id,
             candidate=candidate,
@@ -91,7 +99,11 @@ class SourcingPipelineOrchestrator:
             options=normalized_options,
             business_model=business_model,
             compliance=compliance_report,
-            theme=detail_theme or (existing_product.localization.detail_theme if existing_product else None),
+            theme=chosen_theme,
+            use_llm=studio_cfg.use_llm_copy,
+            clean_ocr=studio_cfg.auto_clean_ocr,
+            brand_name=studio_cfg.brand_name,
+            brand_en=studio_cfg.brand_en,
         )
 
         matched_categories = {

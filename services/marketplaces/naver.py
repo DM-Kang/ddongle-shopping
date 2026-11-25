@@ -369,12 +369,17 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
                 f"{product.localization.naver_title} {product.candidate.category_hint}",
             )
 
+        studio_cfg = self.repo.get_studio_settings() if self.repo else None
+        brand_name = (studio_cfg.brand_name if studio_cfg and studio_cfg.brand_name else "뚱글셀렉트")[:50]
+        return_fee = studio_cfg.default_return_fee_krw if studio_cfg else 5000
+        exchange_fee = studio_cfg.default_exchange_fee_krw if studio_cfg else 10000
+
         pricing = product.pricing_by_market.get(self.marketplace.value)
         raw_price = pricing.recommended_price_krw if pricing else 19900
         sale_price = max(100, int(round(raw_price / 10.0) * 10))
         product_name = (product.localization.naver_title or "생활 수납 용품")[:50]
         seller_name = (product.candidate.seller.seller_name or "해외제조사")[:50]
-        phone = as_phone or "010-0000-0000"
+        phone = as_phone or (studio_cfg.default_as_phone if studio_cfg and studio_cfg.default_as_phone else "010-0000-0000")
 
         options_payload = [
             {
@@ -392,7 +397,7 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
         detail_attr: dict[str, Any] = {
             "naverShoppingSearchInfo": {
                 "manufacturerName": seller_name,
-                "brandName": "뚱글셀렉트",
+                "brandName": brand_name,
             },
             "afterServiceInfo": {
                 "afterServiceTelephoneNumber": phone,
@@ -427,8 +432,8 @@ class NaverSmartStoreAdapter(BaseMarketplaceAdapter):
             }
 
         claim_info: dict[str, Any] = {
-            "returnDeliveryFee": 5000,
-            "exchangeDeliveryFee": 10000,
+            "returnDeliveryFee": return_fee,
+            "exchangeDeliveryFee": exchange_fee,
         }
         if shipping_address_id:
             claim_info["shippingAddressId"] = shipping_address_id

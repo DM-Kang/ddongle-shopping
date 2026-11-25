@@ -115,6 +115,14 @@
       border: 1px solid var(--border);
     }
     @media (max-width: 820px) { .detail-box { grid-template-columns: 1fr; } }
+    .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .format-showcase { display: grid; grid-template-columns: 420px 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 980px) { .format-showcase { grid-template-columns: 1fr; } }
+    .fmt-list { display: grid; gap: 10px; }
+    .fmt-card { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: grid; gap: 8px; transition: border-color .15s; }
+    .fmt-card.previewing { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56,189,248,.35); }
+    .fmt-swatches { display: inline-flex; gap: 4px; align-items: center; }
+    .fmt-dot { width: 13px; height: 13px; border-radius: 999px; border: 1px solid rgba(255,255,255,.25); display: inline-block; }
   </style>
 </head>
 <body>
@@ -128,6 +136,7 @@
       <div class="mode-tabs">
         <button id="nav-ops" class="mode-tab active" onclick="setMainView('operations')">운영 파이프라인</button>
         <button id="nav-conn" class="mode-tab" onclick="setMainView('connections')">스토어/플랫폼 연동 관리</button>
+        <button id="nav-settings" class="mode-tab" onclick="setMainView('settings')">상세페이지 · 운영 설정</button>
       </div>
       <span id="auto-sync-indicator" style="font-size:12px;color:var(--muted);">자동 동기화</span>
     </div>
@@ -250,6 +259,10 @@
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
               <select id="detail-theme-select" style="width:auto;padding:5px 8px;font-size:12px;">
                 <option value="warm_living">웜 리빙 (바라하우스 스타일)</option>
+                <option value="dark_tech_spec">다크 테크 · 스펙 (로지텍 스타일)</option>
+                <option value="clinical_lab">클리니컬 데이터 (에스트라 스타일)</option>
+                <option value="story_trust_card">감성 스토리 · 리뷰 (제주아꼼이네 스타일)</option>
+                <option value="lookbook_fit_matrix">에디토리얼 룩북 (스파오 스타일)</option>
                 <option value="clean_tech">클린 테크 (미니멀)</option>
                 <option value="outdoor_camping">아웃도어 (캠핑)</option>
               </select>
@@ -360,6 +373,110 @@
       </section>
 
       <section class="conn-grid" id="connections-grid"></section>
+    </div>
+
+    <div id="view-settings" style="display:none;gap:20px;">
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+          <div>
+            <h2 style="margin:0;font-size:16px;">상세페이지 기본 포맷 · 브랜딩 · 운영 정책 설정</h2>
+            <span style="color:var(--muted);font-size:12px;">신규 소싱 상품에 적용할 기본 포맷, 스토어 브랜드명, 마진·발주·배송비 정책을 한곳에서 관리합니다.</span>
+          </div>
+          <button class="btn-primary" onclick="saveStudioSettings()">설정 저장</button>
+        </div>
+
+        <div class="settings-grid">
+          <div class="field">
+            <label for="set-default-theme">기본 상세페이지 포맷</label>
+            <select id="set-default-theme">
+              <option value="auto">자동 추천 (카테고리·상품명 맞춤)</option>
+              <option value="warm_living">웜 리빙 에디토리얼 (바라하우스 스타일)</option>
+              <option value="dark_tech_spec">다크 테크 · 스펙 그리드 (로지텍 스타일)</option>
+              <option value="clinical_lab">클리니컬 데이터 · 랩 실증 (에스트라 스타일)</option>
+              <option value="story_trust_card">감성 스토리 · 리뷰 신뢰형 (제주아꼼이네 스타일)</option>
+              <option value="lookbook_fit_matrix">에디토리얼 룩북 · 매트릭스형 (스파오 스타일)</option>
+              <option value="clean_tech">클린 테크 / 미니멀 모던</option>
+              <option value="outdoor_camping">아웃도어 / 캠핑 유틸리티</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="set-brand-name">스토어 브랜드명 (비교표·마켓 등록)</label>
+            <input id="set-brand-name" type="text" value="뚱글셀렉트" placeholder="예: 뚱글셀렉트" />
+          </div>
+          <div class="field">
+            <label for="set-brand-en">상세페이지 영문 헤더 (비우면 포맷 기본값)</label>
+            <input id="set-brand-en" type="text" placeholder="예: DDONGLE SELECT" />
+          </div>
+          <div class="field">
+            <label for="set-margin-rate">기본 목표 마진율 (0.30 = 30%)</label>
+            <input id="set-margin-rate" type="number" step="0.05" min="0.05" max="0.70" value="0.30" />
+          </div>
+          <div class="field">
+            <label for="set-biz-model">기본 판매 방식</label>
+            <select id="set-biz-model">
+              <option value="buying_agency">해외구매대행</option>
+              <option value="bulk_import">사입 판매</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="set-dispatch-policy">기본 송장 등록 정책 (가송장 방지)</label>
+            <select id="set-dispatch-policy">
+              <option value="AFTER_COURIER_PICKUP">집하 스캔 후 발송 (권장)</option>
+              <option value="AFTER_CUSTOMS_CLEARANCE">국내 통관 완료 후 발송</option>
+              <option value="IMMEDIATE">즉시 송장 발송</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="set-max-cny">중국 자동 발주 상한 금액 (CNY)</label>
+            <input id="set-max-cny" type="number" min="10" step="10" value="500" />
+          </div>
+          <div class="field">
+            <label for="set-as-phone">기본 고객센터 / A/S 연락처</label>
+            <input id="set-as-phone" type="text" value="010-0000-0000" placeholder="010-0000-0000" />
+          </div>
+          <div class="field">
+            <label for="set-return-fee">기본 반품 배송비 (원)</label>
+            <input id="set-return-fee" type="number" min="0" step="500" value="5000" />
+          </div>
+          <div class="field">
+            <label for="set-exchange-fee">기본 교환 배송비 (원)</label>
+            <input id="set-exchange-fee" type="number" min="0" step="500" value="10000" />
+          </div>
+        </div>
+
+        <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;font-size:13px;color:var(--text);">
+          <label style="display:inline-flex;align-items:center;gap:6px;">
+            <input id="set-use-llm" type="checkbox" checked style="width:auto;" />
+            AI 카피 자동 다듬기 사용 (OPENAI / GEMINI 키 설정 시)
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;">
+            <input id="set-clean-ocr" type="checkbox" checked style="width:auto;" />
+            중국 소싱 원본 이미지 워터마크 자동 블러
+          </label>
+        </div>
+        <div id="settings-banner" class="status-banner"></div>
+      </section>
+
+      <section class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+          <div>
+            <h2 style="margin:0;font-size:16px;">상세페이지 포맷 갤러리 · 즉시 예제 미리보기</h2>
+            <span style="color:var(--muted);font-size:12px;">재생성을 기다릴 필요 없이 포맷별 실제 레이아웃 예제를 바로 확인하고 디폴트 포맷으로 지정할 수 있습니다.</span>
+          </div>
+          <span id="settings-preview-label" class="badge CONNECTED">웜 리빙 에디토리얼 (바라하우스 스타일)</span>
+        </div>
+        <div class="format-showcase">
+          <div id="format-cards-list" class="fmt-list"></div>
+          <div>
+            <iframe
+              id="settings-preview-frame"
+              sandbox
+              title="포맷 예제 미리보기"
+              style="width:100%;height:760px;border:1px solid var(--border);border-radius:10px;background:#fff;"
+            ></iframe>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -1005,10 +1122,160 @@
 
     function setMainView(view) {
       const isOps = view === 'operations';
+      const isConn = view === 'connections';
+      const isSet = view === 'settings';
       document.getElementById('view-operations').style.display = isOps ? 'grid' : 'none';
-      document.getElementById('view-connections').style.display = isOps ? 'none' : 'grid';
+      document.getElementById('view-connections').style.display = isConn ? 'grid' : 'none';
+      document.getElementById('view-settings').style.display = isSet ? 'grid' : 'none';
       document.getElementById('nav-ops').classList.toggle('active', isOps);
-      document.getElementById('nav-conn').classList.toggle('active', !isOps);
+      document.getElementById('nav-conn').classList.toggle('active', isConn);
+      document.getElementById('nav-settings').classList.toggle('active', isSet);
+      if (isSet) {
+        loadStudioSettingsAndFormats();
+      }
+    }
+
+    let _activeFormatPreviewKey = 'warm_living';
+    let _studioInitialized = false;
+
+    function showSettingsBanner(msg) {
+      const el = document.getElementById('settings-banner');
+      if (!el) return;
+      el.textContent = msg;
+      el.style.display = 'block';
+    }
+
+    async function loadStudioSettingsAndFormats(syncOpsInputs = false) {
+      const [cfgRes, fmtRes] = await Promise.all([
+        fetch('/api/settings/studio'),
+        fetch('/api/detail-formats')
+      ]);
+      const cfg = await cfgRes.json();
+      const fmtPayload = await fmtRes.json();
+
+      document.getElementById('set-default-theme').value = cfg.default_detail_theme || 'auto';
+      document.getElementById('set-brand-name').value = cfg.brand_name || '뚱글셀렉트';
+      document.getElementById('set-brand-en').value = cfg.brand_en || '';
+      document.getElementById('set-margin-rate').value = cfg.default_target_margin_rate ?? 0.30;
+      document.getElementById('set-biz-model').value = cfg.default_business_model || 'buying_agency';
+      document.getElementById('set-dispatch-policy').value = cfg.default_dispatch_policy || 'AFTER_COURIER_PICKUP';
+      document.getElementById('set-max-cny').value = cfg.max_auto_purchase_cny ?? 500;
+      document.getElementById('set-as-phone').value = cfg.default_as_phone || '010-0000-0000';
+      document.getElementById('set-return-fee').value = cfg.default_return_fee_krw ?? 5000;
+      document.getElementById('set-exchange-fee').value = cfg.default_exchange_fee_krw ?? 10000;
+      document.getElementById('set-use-llm').checked = Boolean(cfg.use_llm_copy);
+      document.getElementById('set-clean-ocr').checked = Boolean(cfg.auto_clean_ocr);
+
+      if (syncOpsInputs || !_studioInitialized) {
+        _studioInitialized = true;
+        const opsMargin = document.getElementById('margin-rate');
+        const opsBiz = document.getElementById('biz-model');
+        const autoBiz = document.getElementById('auto-biz-model');
+        const ordPolicy = document.getElementById('order-dispatch-policy');
+        if (opsMargin) opsMargin.value = Number(cfg.default_target_margin_rate ?? 0.30).toFixed(2);
+        if (opsBiz) opsBiz.value = cfg.default_business_model || 'buying_agency';
+        if (autoBiz) autoBiz.value = cfg.default_business_model || 'buying_agency';
+        if (ordPolicy) ordPolicy.value = cfg.default_dispatch_policy || 'AFTER_COURIER_PICKUP';
+      }
+
+      if (cfg.default_detail_theme && cfg.default_detail_theme !== 'auto') {
+        _activeFormatPreviewKey = cfg.default_detail_theme;
+      }
+      renderFormatCards(fmtPayload.formats || [], cfg.default_detail_theme || 'auto');
+      await previewFormatExample(_activeFormatPreviewKey);
+    }
+
+    function renderFormatCards(formats, defaultTheme) {
+      const container = document.getElementById('format-cards-list');
+      if (!container) return;
+      container.innerHTML = '';
+      for (const fmt of formats) {
+        const isDefault = defaultTheme === fmt.key;
+        const isPreview = _activeFormatPreviewKey === fmt.key;
+        const dots = (fmt.palette || []).map(c => `<span class="fmt-dot" style="background:${escapeHtml(c)};"></span>`).join('');
+        const card = document.createElement('div');
+        card.className = `fmt-card ${isPreview ? 'previewing' : ''}`;
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+            <div>
+              <strong style="font-size:14px;">${escapeHtml(fmt.label)}</strong>
+              <div style="font-size:11px;color:var(--accent);margin-top:2px;">추천: ${escapeHtml(fmt.recommended_for)}</div>
+            </div>
+            ${isDefault ? '<span class="badge CONNECTED">기본 포맷</span>' : ''}
+          </div>
+          <div style="font-size:12px;color:var(--muted);">${escapeHtml(fmt.summary)}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="fmt-swatches">${dots}</div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn-ghost" style="padding:6px 10px;font-size:12px;" onclick='previewFormatExample(${JSON.stringify(fmt.key)}, ${JSON.stringify(fmt.label)})'>예제 보기</button>
+              <button class="btn-primary" style="padding:6px 10px;font-size:12px;" onclick='setDefaultFormat(${JSON.stringify(fmt.key)}, ${JSON.stringify(fmt.label)})'>기본으로 지정</button>
+            </div>
+          </div>
+        `;
+        container.appendChild(card);
+      }
+    }
+
+    async function previewFormatExample(themeKey, labelText = '') {
+      _activeFormatPreviewKey = themeKey;
+      const frame = document.getElementById('settings-preview-frame');
+      const badge = document.getElementById('settings-preview-label');
+      if (labelText && badge) badge.textContent = labelText;
+
+      const res = await fetch(`/api/detail-formats/${encodeURIComponent(themeKey)}/preview`);
+      if (!res.ok) return;
+      let htmlDoc = await res.text();
+      const targetWidth = frame ? Math.max(360, frame.clientWidth - 16) : 640;
+      const zoomFactor = Math.min(1.0, targetWidth / 860).toFixed(3);
+      htmlDoc = htmlDoc.replace(
+        '</style>',
+        `body { zoom: ${zoomFactor}; margin: 0 auto; }</style>`
+      );
+      if (frame) frame.srcdoc = htmlDoc;
+
+      const cfgRes = await fetch('/api/detail-formats');
+      const fmtPayload = await cfgRes.json();
+      const matched = (fmtPayload.formats || []).find(f => f.key === themeKey);
+      if (matched && badge) badge.textContent = matched.label;
+      renderFormatCards(fmtPayload.formats || [], fmtPayload.default_theme || 'auto');
+    }
+
+    async function saveStudioSettings(overrideTheme = null) {
+      if (overrideTheme) {
+        document.getElementById('set-default-theme').value = overrideTheme;
+      }
+      const payload = {
+        default_detail_theme: document.getElementById('set-default-theme').value,
+        brand_name: document.getElementById('set-brand-name').value.trim() || '뚱글셀렉트',
+        brand_en: document.getElementById('set-brand-en').value.trim(),
+        use_llm_copy: Boolean(document.getElementById('set-use-llm').checked),
+        auto_clean_ocr: Boolean(document.getElementById('set-clean-ocr').checked),
+        default_target_margin_rate: parseFloat(document.getElementById('set-margin-rate').value || '0.30'),
+        default_business_model: document.getElementById('set-biz-model').value,
+        default_dispatch_policy: document.getElementById('set-dispatch-policy').value,
+        max_auto_purchase_cny: parseFloat(document.getElementById('set-max-cny').value || '500'),
+        default_as_phone: document.getElementById('set-as-phone').value.trim() || '010-0000-0000',
+        default_return_fee_krw: parseInt(document.getElementById('set-return-fee').value || '5000', 10),
+        default_exchange_fee_krw: parseInt(document.getElementById('set-exchange-fee').value || '10000', 10),
+      };
+      const res = await fetch('/api/settings/studio', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.detail || '설정 저장 실패');
+        return;
+      }
+      showSettingsBanner(`설정 저장 완료! 기본 포맷: ${data.default_detail_theme} · 브랜드: ${data.brand_name} · 목표 마진율: ${Math.round(data.default_target_margin_rate * 100)}%`);
+      await loadStudioSettingsAndFormats(true);
+    }
+
+    async function setDefaultFormat(themeKey, labelText) {
+      _activeFormatPreviewKey = themeKey;
+      await saveStudioSettings(themeKey);
+      showSettingsBanner(`기본 상세페이지 포맷이 [${labelText}]로 저장되었습니다. 앞으로 신규 상품에 자동 적용됩니다.`);
     }
 
     function showConnBanner(msg) {
@@ -1253,6 +1520,7 @@
     }
 
     refreshAll();
+    loadStudioSettingsAndFormats(true);
     setInterval(() => {
       if (!document.hidden) refreshAll();
     }, 5000);

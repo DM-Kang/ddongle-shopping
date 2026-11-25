@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from services.api.pipeline import SourcingPipelineOrchestrator
 from services.connections.manager import ConnectionManager
+from services.localization.copy_architect import THEME_PRESETS
 from services.marketplaces.coupang import CoupangWingAdapter
 from services.marketplaces.naver import NaverSmartStoreAdapter
 from services.sourcing.demand import DemandAnalyzer
@@ -28,6 +29,7 @@ from shared.schemas import (
     DispatchPolicy,
     MarketplaceType,
     ReviewStatus,
+    StudioSettings,
 )
 from shared.storage import ProductRepository
 
@@ -212,6 +214,10 @@ def create_app(
     repository = repo or ProductRepository(settings=cfg)
     connection_manager = ConnectionManager(settings=cfg, repo=repository)
     cfg.dry_run = connection_manager.get_effective_dry_run()
+    studio_boot = repository.get_studio_settings()
+    cfg.max_auto_purchase_cny = studio_boot.max_auto_purchase_cny
+    cfg.default_dispatch_policy = studio_boot.default_dispatch_policy.value
+    cfg.default_target_margin_rate = studio_boot.default_target_margin_rate
 
     orchestrator = SourcingPipelineOrchestrator(settings=cfg, repo=repository)
     demand = DemandAnalyzer(settings=cfg)
@@ -359,11 +365,14 @@ def create_app(
         product = repository.get_product(product_id)
         if not product:
             raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다.")
+        studio_cfg = repository.get_studio_settings()
         updated = orchestrator.image_pipeline.regenerate_product_detail_page(
             product=product,
             theme=req.theme,
             use_llm=req.use_llm,
             copy_overrides=req.copy_overrides or None,
+            brand_name=studio_cfg.brand_name,
+            brand_en=studio_cfg.brand_en,
         )
         repository.save_product(updated)
         return updated.model_dump(mode="json")
@@ -373,6 +382,7 @@ def create_app(
         product = repository.get_product(product_id)
         if not product:
             raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다.")
+        studio_cfg = repository.get_studio_settings()
         try:
             updated = orchestrator.image_pipeline.apply_custom_product_images(
                 product=product,
@@ -381,6 +391,8 @@ def create_app(
                 clean_ocr=req.clean_ocr,
                 theme=req.theme,
                 copy_overrides=req.copy_overrides or None,
+                brand_name=studio_cfg.brand_name,
+                brand_en=studio_cfg.brand_en,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -583,6 +595,58 @@ def create_app(
             return connection_manager.set_global_dry_run(req.dry_run)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @application.get("/api/settings/studio")
+    def get_studio_settings() -> dict[str, Any]:
+        return repository.get_studio_settings().model_dump(mode="json")
+
+    @application.post("/api/settings/studio")
+    def save_studio_settings(req: StudioSettings) -> dict[str, Any]:
+        if req.default_detail_theme != "auto" and req.default_detail_theme not in THEME_PRESETS:
+            raise HTTPException(status_code=400, detail=f"지원하지 않는 상세페이지 포맷입니다: {req.default_detail_theme}")
+        saved = repository.save_studio_settings(req)
+        cfg.max_auto_purchase_cny = saved.max_auto_purchase_cny
+        cfg.default_dispatch_policy = saved.default_dispatch_policy.value
+        cfg.default_target_margin_rate = saved.default_target_margin_rate
+        return saved.model_dump(mode="json")
+
+    @application.get("/api/detail-formats")
+    def list_detail_formats() -> dict[str, Any]:
+        studio = repository.get_studio_settings()
+        formats = []
+        for key, meta in THEME_PRESETS.items():
+            formats.append(
+                {
+                    "key": key,
+                    "label": meta["label"],
+                    "recommended_for": meta.get("recommended_for", "범용"),
+                    "summary": meta.get("summary", ""),
+                    "brand_en": meta["brand_en"],
+                    "palette": [
+                        meta["bg_primary"],
+                        meta["bg_warm"],
+                        meta["bg_dark"],
+                        meta["accent"],
+                        meta["promo"],
+                    ],
+                }
+            )
+        return {
+            "default_theme": studio.default_detail_theme,
+            "formats": formats,
+        }
+
+    @application.get("/api/detail-formats/{theme}/preview", response_class=HTMLResponse)
+    def preview_detail_format(theme: str) -> HTMLResponse:
+        if theme not in THEME_PRESETS:
+            raise HTTPException(status_code=404, detail=f"포맷을 찾을 수 없습니다: {theme}")
+        studio = repository.get_studio_settings()
+        html = orchestrator.image_pipeline.detail_renderer.render_sample_preview_html(
+            theme_key=theme,
+            brand_name=studio.brand_name,
+            brand_en=studio.brand_en,
+        )
+        return HTMLResponse(content=html)
 
     @application.get("/auth/china/{platform}/start")
     def china_oauth_start(platform: str, request: Request) -> RedirectResponse:

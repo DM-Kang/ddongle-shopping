@@ -207,11 +207,13 @@ class CoupangWingAdapter(BaseMarketplaceAdapter):
                 }
             )
 
+        studio_cfg = self.repo.get_studio_settings() if self.repo else None
+        brand_name = (studio_cfg.brand_name if studio_cfg and studio_cfg.brand_name else "뚱글셀렉트")[:50]
         return {
             "displayCategoryCode": int(cat["category_id"]),
             "sellerProductName": product.localization.coupang_title,
             "vendorId": vendor_id,
-            "brand": "뚱글셀렉트",  # Standalone brand framing to reduce item-winner hijacking.
+            "brand": brand_name,  # Standalone brand framing to reduce item-winner hijacking.
             "deliveryMethod": (
                 "AGENT_BUY" if product.business_model == BusinessModel.BUYING_AGENCY else "SEQUENTIAL"
             ),
