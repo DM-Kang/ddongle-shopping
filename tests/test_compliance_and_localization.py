@@ -7,7 +7,8 @@ import unittest
 from PIL import Image
 
 from services.compliance.guardrails import ComplianceEngine
-from services.localization.copy_architect import DetailCopyArchitect
+from services.localization.copy_architect import DetailCopyArchitect, detect_theme
+from services.localization.detail_renderer import EditorialDetailRenderer
 from services.localization.image_pipeline import ImageLocalizationPipeline
 from services.localization.text import TextLocalizer
 from services.localization.visual_prep import VisualPrepService
@@ -115,6 +116,50 @@ class ComplianceAndLocalizationTests(unittest.TestCase):
         sample = Image.new("RGB", (600, 600), color=(240, 236, 230))
         cleaned = VisualPrepService.clean_ocr_watermark(sample)
         self.assertEqual(cleaned.size, (600, 600))
+
+    def test_naver_best_four_layout_formats_render_distinct_structures(self) -> None:
+        self.assertEqual(detect_theme("디지털/가전 > 마우스", "무선 게이밍 마우스"), "dark_tech_spec")
+        self.assertEqual(detect_theme("화장품/미용 > 크림", "아토베리어 크림"), "clinical_lab")
+        self.assertEqual(detect_theme("식품 > 과일", "제주 고당도 감귤"), "story_trust_card")
+        self.assertEqual(detect_theme("패션의류 > 아우터", "경량 후드 재킷"), "lookbook_fit_matrix")
+
+        candidate = self.sourcing.fetch_by_url("https://detail.1688.com/offer/741239851201.html")
+        report = self.compliance.evaluate(candidate, BusinessModel.BUYING_AGENCY)
+        naver_t, coupang_t, points, options = self.text_localizer.localize(candidate)
+
+        expected_markers = {
+            "dark_tech_spec": "dt-seal",
+            "clinical_lab": "cl-chart-box",
+            "story_trust_card": "st-letter",
+            "lookbook_fit_matrix": "lb-matrix-table",
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings = Settings(ddongle_home=Path(tmpdir))
+            pipeline = ImageLocalizationPipeline(settings=settings)
+            renderer = EditorialDetailRenderer()
+            for idx, (theme_key, marker) in enumerate(expected_markers.items()):
+                content = pipeline.build_localized_content(
+                    product_id=f"prd_fmt_{idx}",
+                    candidate=candidate,
+                    naver_title=naver_t,
+                    coupang_title=coupang_t,
+                    selling_points=points,
+                    options=options,
+                    business_model=BusinessModel.BUYING_AGENCY,
+                    compliance=report,
+                    theme=theme_key,
+                )
+                self.assertEqual(content.detail_theme, theme_key)
+                self.assertEqual(len(content.detail_section_images), 5)
+                for p in content.detail_section_images:
+                    with Image.open(p) as im:
+                        self.assertEqual(im.size[0], 860)
+                html_doc = renderer.build_editorial_html(
+                    copy_data=content.detail_copy,
+                    studio_images=[],
+                )
+                self.assertIn(marker, html_doc)
 
 
 if __name__ == "__main__":

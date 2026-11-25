@@ -11,6 +11,13 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from services.localization.copy_architect import THEME_PRESETS
+from services.localization.detail_templates import (
+    build_sample_preview_payload,
+    render_clinical_lab_html,
+    render_dark_tech_html,
+    render_lookbook_fit_html,
+    render_story_trust_html,
+)
 from services.localization.visual_prep import load_font
 
 
@@ -33,13 +40,16 @@ class EditorialDetailRenderer:
     def build_editorial_html(
         self,
         copy_data: dict[str, Any],
-        studio_images: list[Path],
+        studio_images: list[Path] | None = None,
+        image_uris: list[str] | None = None,
     ) -> str:
         """Build a 860px editorial HTML document organized into discrete screenshot sections."""
         theme_key = str(copy_data.get("theme") or "warm_living")
         theme = THEME_PRESETS.get(theme_key, THEME_PRESETS["warm_living"])
 
-        img_uris = [_image_to_data_uri(p) for p in studio_images if p.exists()]
+        img_uris = list(image_uris or [])
+        if not img_uris:
+            img_uris = [_image_to_data_uri(p) for p in (studio_images or []) if p.exists()]
         if not img_uris:
             # Guard in case caller passed empty paths; keep clean SVG placeholder.
             svg = (
@@ -50,6 +60,15 @@ class EditorialDetailRenderer:
 
         def pick_img(idx: int) -> str:
             return img_uris[idx % len(img_uris)]
+
+        if theme_key == "dark_tech_spec":
+            return render_dark_tech_html(self.VIEWPORT_WIDTH, copy_data, pick_img, theme)
+        if theme_key == "clinical_lab":
+            return render_clinical_lab_html(self.VIEWPORT_WIDTH, copy_data, pick_img, theme)
+        if theme_key == "story_trust_card":
+            return render_story_trust_html(self.VIEWPORT_WIDTH, copy_data, pick_img, theme)
+        if theme_key == "lookbook_fit_matrix":
+            return render_lookbook_fit_html(self.VIEWPORT_WIDTH, copy_data, pick_img, theme)
 
         tags_html = "".join(
             f"<span class='dp-pill'>{escape(str(t))}</span>"
@@ -720,6 +739,8 @@ class EditorialDetailRenderer:
         Returns (section_paths, engine_used, editorial_html).
         """
         output_dir.mkdir(parents=True, exist_ok=True)
+        for old_slice in output_dir.glob("detail_section_*.jpg"):
+            old_slice.unlink(missing_ok=True)
         html_doc = self.build_editorial_html(copy_data=copy_data, studio_images=studio_images)
         (output_dir / "detail_editorial.html").write_text(html_doc, encoding="utf-8")
 
@@ -736,6 +757,21 @@ class EditorialDetailRenderer:
             studio_images=studio_images,
         )
         return fallback, "pillow_fallback", html_doc
+
+    def render_sample_preview_html(
+        self,
+        theme_key: str,
+        brand_name: str = "뚱글셀렉트",
+        brand_en: str = "",
+    ) -> str:
+        """Render instant sample 860px HTML preview for any format without creating a product."""
+        copy_data, sample_uris = build_sample_preview_payload(
+            theme_key=theme_key,
+            presets=THEME_PRESETS,
+            brand_name=brand_name,
+            brand_en=brand_en,
+        )
+        return self.build_editorial_html(copy_data=copy_data, image_uris=sample_uris)
 
     def _render_with_playwright(self, output_dir: Path, html_doc: str) -> list[Path]:
         """Screenshot each .dp-slice section inside a dedicated worker thread."""

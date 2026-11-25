@@ -19,6 +19,8 @@ from shared.schemas import (
 THEME_PRESETS: dict[str, dict[str, str]] = {
     "warm_living": {
         "label": "웜 리빙 에디토리얼 (바라하우스 스타일)",
+        "recommended_for": "가구 · 주방 · 생활수납",
+        "summary": "다크 말풍선 공감 + 2×2 CHECKPOINT 카드 + 웜 아이보리/모카 톤",
         "brand_en": "DDONGLE ATELIER",
         "series_en": "CURATED LIVING",
         "bg_primary": "#FFFFFF",
@@ -35,6 +37,8 @@ THEME_PRESETS: dict[str, dict[str, str]] = {
     },
     "clean_tech": {
         "label": "클린 테크 / 미니멀 모던",
+        "recommended_for": "데스크 · USB/LED 소형 가전",
+        "summary": "화이트/슬레이트 2단 구성과 모던 블루 포인트 카드",
         "brand_en": "DDONGLE STUDIO",
         "series_en": "SMART ESSENTIALS",
         "bg_primary": "#FFFFFF",
@@ -51,6 +55,8 @@ THEME_PRESETS: dict[str, dict[str, str]] = {
     },
     "outdoor_camping": {
         "label": "아웃도어 / 캠핑 유틸리티",
+        "recommended_for": "캠핑 · 레저 · 아웃도어",
+        "summary": "포레스트 올리브/샌드 톤의 필드 기어 중심 구성",
         "brand_en": "DDONGLE FIELD",
         "series_en": "OUTDOOR GEAR",
         "bg_primary": "#FFFFFF",
@@ -65,6 +71,78 @@ THEME_PRESETS: dict[str, dict[str, str]] = {
         "text_main": "#1F241F",
         "text_muted": "#5F665B",
     },
+    "dark_tech_spec": {
+        "label": "다크 테크 · 스펙 그리드 (로지텍 스타일)",
+        "recommended_for": "디지털 · 게이밍 · 전자기기",
+        "summary": "인증 실 배너 + 블랙/사이언 6단 텔레메트리 + 1px 스펙 그리드",
+        "brand_en": "DDONGLE PRO LAB",
+        "series_en": "HARDWARE EDITION",
+        "bg_primary": "#000000",
+        "bg_warm": "#0A0F14",
+        "bg_soft": "#121820",
+        "bg_dark": "#000000",
+        "accent": "#00B8FC",
+        "accent_soft": "#7AD8FF",
+        "accent_deep": "#0082B8",
+        "promo": "#03C75A",
+        "warning": "#FF5A5A",
+        "text_main": "#FFFFFF",
+        "text_muted": "#B0B8C0",
+    },
+    "clinical_lab": {
+        "label": "클리니컬 데이터 · 랩 실증 (에스트라 스타일)",
+        "recommended_for": "화장품 · 뷰티 · 생활위생",
+        "summary": "아이스블루 교차 밴드 + 전후 비교 막대 차트 + 3원 안전 벤다이어그램",
+        "brand_en": "DDONGLE DERMA LAB",
+        "series_en": "CLINICAL FORMULA",
+        "bg_primary": "#FFFFFF",
+        "bg_warm": "#EEF3FA",
+        "bg_soft": "#E9EFF7",
+        "bg_dark": "#1B55B5",
+        "accent": "#1B55B5",
+        "accent_soft": "#9FBBE8",
+        "accent_deep": "#123D85",
+        "promo": "#285FB8",
+        "warning": "#D94141",
+        "text_main": "#111111",
+        "text_muted": "#546175",
+    },
+    "story_trust_card": {
+        "label": "감성 스토리 · 리뷰 신뢰형 (제주아꼼이네 스타일)",
+        "recommended_for": "식품 · 선물세트 · 홈리빙",
+        "summary": "줄노트 편지 카드 + 골드 신뢰 KPI + 포토리뷰 & 3단계 안전포장",
+        "brand_en": "DDONGLE FARM & CRAFT",
+        "series_en": "CURATED STORY",
+        "bg_primary": "#FFFFFF",
+        "bg_warm": "#FFF9E6",
+        "bg_soft": "#F9F4E2",
+        "bg_dark": "#1E1A16",
+        "accent": "#F5C736",
+        "accent_soft": "#FFE042",
+        "accent_deep": "#8C6800",
+        "promo": "#FF3B6B",
+        "warning": "#D94141",
+        "text_main": "#1E1A16",
+        "text_muted": "#665E52",
+    },
+    "lookbook_fit_matrix": {
+        "label": "에디토리얼 룩북 · 매트릭스형 (스파오 스타일)",
+        "recommended_for": "패션 · 의류 · 가방 · 잡화",
+        "summary": "레드 핀포인트 아나토미 + 3열 카드 + 옵션 카탈로그 + 4×4 체감 매트릭스",
+        "brand_en": "DDONGLE ARCHIVE",
+        "series_en": "LOOKBOOK EDITION",
+        "bg_primary": "#FFFFFF",
+        "bg_warm": "#F4F4F4",
+        "bg_soft": "#E8E8E8",
+        "bg_dark": "#111111",
+        "accent": "#E60012",
+        "accent_soft": "#FF6B76",
+        "accent_deep": "#111111",
+        "promo": "#FF2A2A",
+        "warning": "#D94141",
+        "text_main": "#111111",
+        "text_muted": "#666666",
+    },
 }
 
 
@@ -73,7 +151,15 @@ def detect_theme(category_hint: str, title: str) -> str:
     combined = f"{category_hint} {title}".lower()
     if any(k in combined for k in ("캠핑", "랜턴", "아웃도어", "outdoor", "camping", "텐트")):
         return "outdoor_camping"
-    if any(k in combined for k in ("전자", "디지털", "usb", "led", "충전", "가전", "모니터", "데스크")):
+    if any(k in combined for k in ("화장품", "미용", "크림", "스킨", "세럼", "로션", "뷰티", "클렌징", "마스크팩")):
+        return "clinical_lab"
+    if any(k in combined for k in ("의류", "패션", "재킷", "자켓", "후드", "코트", "팬츠", "티셔츠", "가방", "신발")):
+        return "lookbook_fit_matrix"
+    if any(k in combined for k in ("식품", "간식", "과일", "감귤", "커피", "차", "건강식품", "농산물", "선물세트")):
+        return "story_trust_card"
+    if any(k in combined for k in ("게이밍", "마우스", "키보드", "헤드셋", "스피커", "모니터", "가전", "충전", "전자")):
+        return "dark_tech_spec"
+    if any(k in combined for k in ("디지털", "usb", "led", "데스크")):
         return "clean_tech"
     return "warm_living"
 
@@ -103,6 +189,8 @@ class DetailCopyArchitect:
         theme: str | None = None,
         use_llm: bool = True,
         overrides: dict[str, Any] | None = None,
+        brand_name: str | None = None,
+        brand_en: str | None = None,
     ) -> dict[str, Any]:
         """Build structured conversion copy JSON, optionally refined by configured LLM."""
         selected_theme = theme if theme in THEME_PRESETS else detect_theme(candidate.category_hint, naver_title)
@@ -125,6 +213,17 @@ class DetailCopyArchitect:
             )
             if llm_patch:
                 copy_data = self._deep_merge(copy_data, llm_patch)
+
+        if brand_name and brand_name.strip():
+            b_kr = brand_name.strip()
+            if isinstance(copy_data.get("comparison"), dict):
+                copy_data["comparison"]["right_title"] = b_kr
+            if isinstance(copy_data.get("format_extras"), dict) and isinstance(
+                copy_data["format_extras"].get("clinical_metric"), dict
+            ):
+                copy_data["format_extras"]["clinical_metric"]["after_label"] = b_kr
+        if brand_en and brand_en.strip():
+            copy_data["brand_en"] = brand_en.strip()
 
         if overrides:
             copy_data = self._deep_merge(copy_data, overrides)
@@ -299,6 +398,39 @@ class DetailCopyArchitect:
                     {"label": "해외 발송 후 단순 변심 취소/반품", "fee": "왕복 국제운송료 및 통관수수료 별도 청구"},
                 ],
                 "as_policy": "상품 수령 직후 파손이나 오배송이 확인된 경우, 48시간 이내 송장 및 박스 사진을 함께 접수해 주시면 신속하게 교환·환불 처리를 도와드립니다.",
+            },
+            "format_extras": {
+                "telemetry_levels": ["STEP 1 기본 반응", "STEP 2 균형 감도", "STEP 3 정밀 제어", "STEP 4 빠른 응답", "STEP 5 프로 튜닝", "STEP 6 최고 성능"],
+                "active_telemetry_idx": 4,
+                "clinical_metric": {
+                    "label": "사용 전·후 체감 만족도 비교",
+                    "before_label": "기존 일반형",
+                    "before_val": 48,
+                    "after_label": "뚱글 셀렉트",
+                    "after_val": 94,
+                    "delta_text": "+46%p 차이 확인",
+                },
+                "venn_badges": ["소재·마감 검증", "실사용 내구성", "전용 QC 체크"],
+                "routine_steps": ["STEP 01\n주문 및 검수", "STEP 02\n안전 포장", "STEP 03\n신속 배송", "STEP 04\n데일리 사용"],
+                "seller_rating": f"{candidate.seller.rating:.1f} / 5.0",
+                "seller_ship_pct": f"{int(candidate.seller.ship_48h_rate * 100)}%",
+                "story_letter": (
+                    "고객님께,\n\n"
+                    f"수많은 제품 중 '{naver_title[:24]}' 상품을 직접 고른 이유는 단 하나입니다. "
+                    "사진만 그럴싸한 제품이 아니라, 매일 손이 가는 자리에서 오래 만족스럽게 쓰실 수 있는 내구성과 비율을 먼저 따졌습니다. "
+                    "해외 소싱 단계부터 포장·출고 검수까지 꼼꼼히 확인해 보내드리겠습니다."
+                ),
+                "packaging_layers": ["1차 충격 완화 포장", "2차 파손 방지 전용 박스", "3차 출고 전 수량·외관 검수"],
+                "pin_callouts": [
+                    {"label": "핵심 포인트 01", "sub": capsule_tags[0] if len(capsule_tags) > 0 else "정밀 마감"},
+                    {"label": "핵심 포인트 02", "sub": capsule_tags[1] if len(capsule_tags) > 1 else "실용 설계"},
+                ],
+                "attribute_matrix": [
+                    {"name": "내구성", "levels": ["가벼움", "보통", "견고함", "프리미엄"], "active": 2},
+                    {"name": "무게감", "levels": ["초경량", "가벼움", "적당함", "묵직함"], "active": 2},
+                    {"name": "마감도", "levels": ["기본", "양호", "우수", "정밀"], "active": 3},
+                    {"name": "활용도", "levels": ["단일용도", "실내용", "다목적", "올라운드"], "active": 2},
+                ],
             },
         }
 
