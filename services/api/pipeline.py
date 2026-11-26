@@ -8,6 +8,7 @@ from services.compliance.guardrails import ComplianceEngine
 from services.localization.image_pipeline import ImageLocalizationPipeline
 from services.localization.text import TextLocalizer
 from services.marketplaces.base import CategoryMatcher, ProductNoticeBuilder
+from services.pricing.benchmark import MarketBenchmarkService
 from services.pricing.calculator import PricingCalculator
 from services.sourcing.connectors import ChinaSourcingService
 from services.sourcing.demand import DemandAnalyzer
@@ -39,6 +40,7 @@ class SourcingPipelineOrchestrator:
         self.demand = DemandAnalyzer(settings=self.settings)
         self.compliance = ComplianceEngine(settings=self.settings)
         self.pricing = PricingCalculator(settings=self.settings)
+        self.benchmark = MarketBenchmarkService(settings=self.settings)
         self.text_localizer = TextLocalizer(settings=self.settings)
         self.image_pipeline = ImageLocalizationPipeline(settings=self.settings)
 
@@ -120,12 +122,22 @@ class SourcingPipelineOrchestrator:
             else ReviewStatus.PENDING_REVIEW
         )
 
+        benchmark_report = self.benchmark.evaluate(
+            naver_title=naver_title,
+            pricing_by_market=pricing_by_market,
+            compliance=compliance_report,
+            category_hint=candidate.category_hint,
+            naver_search_client_id=studio_cfg.naver_search_client_id or self.settings.naver_search_client_id,
+            naver_search_client_secret=studio_cfg.naver_search_client_secret or self.settings.naver_search_client_secret,
+        )
+
         product = CanonicalProduct(
             product_id=product_id,
             candidate=candidate,
             business_model=business_model,
             compliance=compliance_report,
             pricing_by_market=pricing_by_market,
+            market_benchmark=benchmark_report,
             localization=localized_content,
             matched_categories=matched_categories,
             review_status=review_status,

@@ -115,6 +115,14 @@ class ApplyProductImagesRequest(BaseModel):
     copy_overrides: dict[str, Any] = Field(default_factory=dict)
 
 
+class BenchmarkRefreshRequest(BaseModel):
+    """Re-evaluate Naver SmartStore / Coupang lowest price benchmark and sellability verdict."""
+
+    query_override: str | None = None
+    naver_lowest_krw: int | None = Field(default=None, ge=100)
+    coupang_lowest_krw: int | None = Field(default=None, ge=100)
+
+
 class SyncCheckRequest(BaseModel):
     """Source stock/price verification payload."""
 
@@ -397,6 +405,45 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         repository.save_product(updated)
+        return updated.model_dump(mode="json")
+
+    def _run_product_benchmark(
+        product_obj: Any,
+        req: BenchmarkRefreshRequest | None = None,
+    ) -> Any:
+        studio_cfg = repository.get_studio_settings()
+        product_obj.market_benchmark = orchestrator.benchmark.evaluate(
+            naver_title=product_obj.localization.naver_title,
+            pricing_by_market=product_obj.pricing_by_market,
+            compliance=product_obj.compliance,
+            category_hint=product_obj.candidate.category_hint,
+            query_override=req.query_override if req else None,
+            naver_lowest_override_krw=req.naver_lowest_krw if req else None,
+            coupang_lowest_override_krw=req.coupang_lowest_krw if req else None,
+            naver_search_client_id=studio_cfg.naver_search_client_id or cfg.naver_search_client_id,
+            naver_search_client_secret=studio_cfg.naver_search_client_secret or cfg.naver_search_client_secret,
+        )
+        repository.save_product(product_obj)
+        return product_obj
+
+    @application.post("/api/products/benchmark-all")
+    def benchmark_all_products() -> dict[str, Any]:
+        products = repository.list_products()
+        updated_items = [_run_product_benchmark(item) for item in products]
+        return {
+            "updated": len(updated_items),
+            "products": [item.model_dump(mode="json") for item in updated_items],
+        }
+
+    @application.post("/api/products/{product_id}/benchmark")
+    def benchmark_product(
+        product_id: str,
+        req: BenchmarkRefreshRequest | None = None,
+    ) -> dict[str, Any]:
+        product = repository.get_product(product_id)
+        if not product:
+            raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다.")
+        updated = _run_product_benchmark(product, req=req)
         return updated.model_dump(mode="json")
 
     @application.get("/api/products/{product_id}/assets/{filename}")

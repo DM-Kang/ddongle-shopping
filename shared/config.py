@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     # Korean Marketplaces
     naver_client_id: str = Field(default="", alias="NAVER_CLIENT_ID")
     naver_client_secret: str = Field(default="", alias="NAVER_CLIENT_SECRET")
+    naver_search_client_id: str = Field(default="", alias="NAVER_SEARCH_CLIENT_ID")
+    naver_search_client_secret: str = Field(default="", alias="NAVER_SEARCH_CLIENT_SECRET")
     naver_auth_url: str = Field(
         default="https://nid.naver.com/oauth2.0/authorize",
         alias="NAVER_AUTH_URL",

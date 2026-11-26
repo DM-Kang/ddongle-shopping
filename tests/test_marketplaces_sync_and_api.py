@@ -512,6 +512,51 @@ class MarketplacesSyncAndApiTests(unittest.TestCase):
         self.assertEqual(nv_payload["detailAttribute"]["naverShoppingSearchInfo"]["brandName"], "테스트셀렉트")
         self.assertEqual(nv_payload["deliveryInfo"]["claimDeliveryInfo"]["returnDeliveryFee"], 6000)
 
+    def test_market_benchmark_verdict_and_manual_override_endpoints(self) -> None:
+        proc = self.client.post(
+            "/api/pipeline/process",
+            json={
+                "source_url": "https://detail.1688.com/offer/741239851201.html",
+                "business_model": "buying_agency",
+                "target_margin_rate": 0.30,
+            },
+        )
+        self.assertEqual(proc.status_code, 200)
+        prod = proc.json()
+        pid = prod["product_id"]
+        bench = prod.get("market_benchmark")
+        self.assertIsNotNone(bench)
+        self.assertEqual(bench["data_source"], "estimated_benchmark")
+        self.assertIn(bench["verdict"], {"RECOMMENDED", "CAUTION", "NOT_RECOMMENDED"})
+        self.assertGreater(bench["naver"]["lowest_price_krw"], 0)
+        self.assertGreater(bench["coupang"]["lowest_price_krw"], 0)
+
+        # Manual override far below breakeven -> NOT_RECOMMENDED
+        low_res = self.client.post(
+            f"/api/products/{pid}/benchmark",
+            json={"naver_lowest_krw": 5000, "coupang_lowest_krw": 5500},
+        )
+        self.assertEqual(low_res.status_code, 200)
+        low_bench = low_res.json()["market_benchmark"]
+        self.assertEqual(low_bench["data_source"], "manual_override")
+        self.assertEqual(low_bench["verdict"], "NOT_RECOMMENDED")
+        self.assertEqual(low_bench["verdict_label"], "판매 비추천")
+
+        # Manual override well above recommended price -> RECOMMENDED
+        high_res = self.client.post(
+            f"/api/products/{pid}/benchmark",
+            json={"naver_lowest_krw": 45000, "coupang_lowest_krw": 48000},
+        )
+        self.assertEqual(high_res.status_code, 200)
+        high_bench = high_res.json()["market_benchmark"]
+        self.assertEqual(high_bench["verdict"], "RECOMMENDED")
+        self.assertEqual(high_bench["verdict_label"], "판매 추천")
+
+        # Bulk refresh endpoint updates queued products cleanly
+        bulk_res = self.client.post("/api/products/benchmark-all")
+        self.assertEqual(bulk_res.status_code, 200)
+        self.assertEqual(bulk_res.json()["updated"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

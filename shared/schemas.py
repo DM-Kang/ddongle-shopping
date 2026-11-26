@@ -214,6 +214,54 @@ class LocalizedContent(BaseModel):
     detail_page_image_path: str = ""
 
 
+class SellabilityVerdict(str, Enum):
+    """Market competitiveness verdict based on Naver/Coupang lowest prices."""
+
+    RECOMMENDED = "RECOMMENDED"
+    CAUTION = "CAUTION"
+    NOT_RECOMMENDED = "NOT_RECOMMENDED"
+
+
+class CompetitorListing(BaseModel):
+    """Comparable competitor listing sampled from Korean marketplaces."""
+
+    marketplace: str
+    title: str
+    mall_name: str = ""
+    price_krw: int
+    url: str = ""
+
+
+class MarketplaceBenchmark(BaseModel):
+    """Lowest/median market price comparison and margin simulation for a marketplace."""
+
+    marketplace: str
+    found: bool = True
+    lowest_price_krw: int | None = None
+    median_price_krw: int | None = None
+    listing_count: int = 0
+    price_gap_krw: int = 0
+    price_gap_pct: float = 0.0
+    margin_at_lowest_krw: int = 0
+    margin_rate_at_lowest: float = 0.0
+    verdict: SellabilityVerdict = SellabilityVerdict.CAUTION
+    search_url: str = ""
+    sample_listings: list[CompetitorListing] = Field(default_factory=list)
+
+
+class MarketBenchmarkReport(BaseModel):
+    """Combined Naver SmartStore & Coupang benchmark and sellability verdict."""
+
+    query: str
+    verdict: SellabilityVerdict
+    verdict_label: str
+    reason: str
+    data_source: str = "estimated_benchmark"  # naver_shopping_api | manual_override | estimated_benchmark
+    naver: MarketplaceBenchmark
+    coupang: MarketplaceBenchmark
+    checked_at: datetime = Field(default_factory=utc_now)
+
+
 class CanonicalProduct(BaseModel):
     """Single source-of-truth internal product model ready for review and publishing."""
 
@@ -222,6 +270,7 @@ class CanonicalProduct(BaseModel):
     business_model: BusinessModel = BusinessModel.BUYING_AGENCY
     compliance: ComplianceReport
     pricing_by_market: dict[str, PricingBreakdown] = Field(default_factory=dict)
+    market_benchmark: MarketBenchmarkReport | None = None
     localization: LocalizedContent
     matched_categories: dict[str, dict[str, Any]] = Field(default_factory=dict)
     product_notice: dict[str, str] = Field(default_factory=dict)
@@ -294,6 +343,8 @@ class StudioSettings(BaseModel):
     default_as_phone: str = "010-0000-0000"
     default_return_fee_krw: int = Field(default=5000, ge=0)
     default_exchange_fee_krw: int = Field(default=10000, ge=0)
+    naver_search_client_id: str = ""
+    naver_search_client_secret: str = ""
 
 
 class FulfillmentStage(str, Enum):

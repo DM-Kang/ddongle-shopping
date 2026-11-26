@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 from PIL import Image
 
 from services.api.pipeline import SourcingPipelineOrchestrator
+from services.pricing.benchmark import MarketBenchmarkService
 from services.pricing.calculator import PricingCalculator
 from services.sourcing.ali1688_api import Ali1688CrossBorderClient
 from services.sourcing.connectors import (
@@ -19,7 +20,14 @@ from services.sourcing.connectors import (
 )
 from services.sourcing.demand import DemandAnalyzer
 from shared.config import Settings
-from shared.schemas import BusinessModel, ChinaPlatform, MarketplaceType
+from shared.schemas import (
+    BusinessModel,
+    ChinaPlatform,
+    ComplianceReport,
+    ComplianceStatus,
+    MarketplaceType,
+    SellabilityVerdict,
+)
 from shared.storage import ProductRepository
 
 
@@ -226,6 +234,84 @@ class SourcingAndPricingTests(unittest.TestCase):
                         app_secret="sec_123456",
                         access_token="bad_tok",
                     )
+
+    def test_market_benchmark_verdicts_and_live_naver_shopping_parsing(self) -> None:
+        sourcing = ChinaSourcingService()
+        candidate = sourcing.fetch_by_url("https://detail.1688.com/offer/741239851201.html")
+        calc = PricingCalculator()
+        pricing_by_market = {
+            MarketplaceType.NAVER.value: calc.calculate(
+                candidate,
+                marketplace=MarketplaceType.NAVER,
+                business_model=BusinessModel.BUYING_AGENCY,
+                target_margin_rate=0.30,
+            ),
+            MarketplaceType.COUPANG.value: calc.calculate(
+                candidate,
+                marketplace=MarketplaceType.COUPANG,
+                business_model=BusinessModel.BUYING_AGENCY,
+                target_margin_rate=0.30,
+            ),
+        }
+        pass_compliance = ComplianceReport(status=ComplianceStatus.PASS)
+        svc = MarketBenchmarkService()
+
+        # 1. Mocked live Naver Shopping API response with HTML tags, accessory outlier, & Coupang row
+        api_payload = {
+            "items": [
+                {"title": "<b>주방</b> <b>수납선반</b> 나사 단품", "mallName": "부품몰", "lprice": "1900", "link": "https://shop.example.com/part"},
+                {"title": "<b>주방</b> 길이조절 <b>수납선반</b> 화이트", "mallName": "리빙하우스", "lprice": "32900", "link": "https://shop.example.com/nv1"},
+                {"title": "주방 싱크대 수납선반 대형", "mallName": "쿠팡", "lprice": "34500", "link": "https://www.coupang.com/vp/products/1"},
+                {"title": "싱크대 정리 선반 스틸", "mallName": "홈데코", "lprice": "38900", "link": "https://shop.example.com/nv2"},
+                {"title": "주방 수납 정리대 2단", "mallName": "쿠팡", "lprice": "39900", "link": "https://www.coupang.com/vp/products/2"},
+            ]
+        }
+        fake_resp = MagicMock()
+        fake_resp.json.return_value = api_payload
+        fake_client = MagicMock()
+        fake_client.__enter__.return_value = fake_client
+        fake_client.__exit__.return_value = False
+        fake_client.get.return_value = fake_resp
+
+        with patch("services.pricing.benchmark.httpx.Client", return_value=fake_client):
+            report = svc.evaluate(
+                naver_title="주방 다용도 길이조절 수납선반 무타공 싱크대 정리선반 고급형",
+                pricing_by_market=pricing_by_market,
+                compliance=pass_compliance,
+                naver_search_client_id="nv_id",
+                naver_search_client_secret="nv_sec",
+            )
+
+        self.assertEqual(report.data_source, "naver_shopping_api")
+        self.assertEqual(report.verdict, SellabilityVerdict.RECOMMENDED)
+        self.assertEqual(report.verdict_label, "판매 추천")
+        self.assertEqual(report.naver.lowest_price_krw, 32900)  # 1,900 KRW screw outlier filtered out
+        self.assertEqual(report.coupang.lowest_price_krw, 34500)
+        self.assertEqual(report.naver.sample_listings[0].title, "주방 길이조절 수납선반 화이트")
+
+        # 2. Tight market competition -> CAUTION (positive margin < 15%, recommended <= lowest * 1.25)
+        nav_be = pricing_by_market[MarketplaceType.NAVER.value].breakeven_price_krw
+        cp_be = pricing_by_market[MarketplaceType.COUPANG.value].breakeven_price_krw
+        caution_report = svc.evaluate(
+            naver_title="주방 수납선반",
+            pricing_by_market=pricing_by_market,
+            compliance=pass_compliance,
+            naver_lowest_override_krw=int(nav_be * 1.16),
+            coupang_lowest_override_krw=int(cp_be * 1.16),
+        )
+        self.assertEqual(caution_report.verdict, SellabilityVerdict.CAUTION)
+        self.assertEqual(caution_report.verdict_label, "가격 주의")
+
+        # 3. Compliance BLOCK always yields NOT_RECOMMENDED even if prices look profitable
+        block_report = svc.evaluate(
+            naver_title="주방 수납선반",
+            pricing_by_market=pricing_by_market,
+            compliance=ComplianceReport(status=ComplianceStatus.BLOCK),
+            naver_lowest_override_krw=60000,
+            coupang_lowest_override_krw=62000,
+        )
+        self.assertEqual(block_report.verdict, SellabilityVerdict.NOT_RECOMMENDED)
+        self.assertEqual(block_report.verdict_label, "판매 비추천")
 
 
 if __name__ == "__main__":
