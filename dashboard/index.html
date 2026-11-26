@@ -216,6 +216,9 @@
           <label for="auto-min-price">최소 판매가 (원, 0=제한없음)</label>
           <input id="auto-min-price" type="number" step="1000" min="0" value="20000" style="width:155px" />
         </div>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);padding-bottom:9px;white-space:nowrap;">
+          <input id="auto-allow-duplicates" type="checkbox" style="width:auto;" /> 기존 상품 덮어쓰기(중복 허용)
+        </label>
         <button class="btn-primary" onclick="runAutoSource()">자동 소싱 실행</button>
       </div>
 
@@ -658,6 +661,7 @@
       const max_items = parseInt(document.getElementById('auto-max-items').value || '3', 10);
       const min_seller_score = parseFloat(document.getElementById('auto-min-score').value || '70');
       const min_price_krw = parseInt(document.getElementById('auto-min-price').value || '0', 10);
+      const allow_duplicates = Boolean(document.getElementById('auto-allow-duplicates')?.checked);
 
       showSourcingStatus('국내 트렌드 키워드 분석 및 중국 소싱 후보 자동 수집 중...');
       const res = await fetch('/api/pipeline/auto-source', {
@@ -670,13 +674,22 @@
           target_margin_rate,
           max_items,
           min_seller_score,
-          min_price_krw
+          min_price_krw,
+          allow_duplicates
         })
       });
       const data = await res.json();
+      if (!res.ok) {
+        showSourcingStatus(`[자동 소싱 오류] ${data.detail || '요청 실패'}`);
+        return;
+      }
       const topKw = data.keyword_metrics.slice(0, 3).map(m => `${m.keyword}(${m.opportunity_score}점)`).join(', ');
+      const modeTag = data.source_mode === 'live_1688_api' ? '1688 실서버 API' : '샘플 카탈로그';
+      const zeroHint = data.processed_count === 0
+        ? ' → 조건(최소 판매가/점수)을 완화하거나 "기존 상품 덮어쓰기"를 체크해 보세요.'
+        : '';
       showSourcingStatus(
-        `[자동 소싱 완료] 분석 키워드: ${topKw} | 신규 등록: ${data.processed_count}건 | 중복 스킵: ${data.skipped_duplicates}건 | 컴플라이언스 차단: ${data.blocked_count}건`
+        `[자동 소싱 완료 · ${modeTag}] 분석 키워드: ${topKw} | 수집/갱신: ${data.processed_count}건 | 중복 스킵: ${data.skipped_duplicates}건 | 최소가 미달: ${data.filtered_low_price}건 | 점수 미달: ${data.filtered_low_score}건 | 차단: ${data.blocked_count}건${zeroHint}`
       );
       await refreshAll();
     }

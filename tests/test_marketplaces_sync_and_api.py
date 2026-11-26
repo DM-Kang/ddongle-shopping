@@ -120,25 +120,35 @@ class MarketplacesSyncAndApiTests(unittest.TestCase):
             json={
                 "keywords": [],
                 "business_model": "buying_agency",
-                "target_margin_rate": 0.30,
-                "max_items": 3,
+                "target_margin_rate": 0.20,
+                "max_items": 10,
                 "min_seller_score": 70.0,
+                "min_price_krw": 50000,
             },
         )
         self.assertEqual(first.status_code, 200)
         body1 = first.json()
         self.assertGreaterEqual(len(body1["keyword_metrics"]), 1)
-        self.assertEqual(body1["processed_count"], 3)
+        self.assertGreaterEqual(body1["processed_count"], 5)
+        self.assertGreaterEqual(body1["filtered_low_price"], 3)
 
         # Second run without allow_duplicates should skip already queued candidates.
         second = self.client.post(
             "/api/pipeline/auto-source",
-            json={"max_items": 3, "min_seller_score": 70.0},
+            json={"max_items": 10, "min_seller_score": 70.0, "min_price_krw": 50000},
         )
         self.assertEqual(second.status_code, 200)
         body2 = second.json()
         self.assertEqual(body2["processed_count"], 0)
-        self.assertGreaterEqual(body2["skipped_duplicates"], 3)
+        self.assertGreaterEqual(body2["skipped_duplicates"], 5)
+
+        # Running with allow_duplicates=True re-processes existing candidates with new margin.
+        third = self.client.post(
+            "/api/pipeline/auto-source",
+            json={"max_items": 3, "min_seller_score": 70.0, "min_price_krw": 50000, "allow_duplicates": True},
+        )
+        self.assertEqual(third.status_code, 200)
+        self.assertEqual(third.json()["processed_count"], 3)
 
     def test_order_to_china_purchase_customs_and_domestic_dispatch(self) -> None:
         # Prepare and publish a product first.

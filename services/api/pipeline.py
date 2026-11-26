@@ -232,7 +232,9 @@ class SourcingPipelineOrchestrator:
         blocked_count = sum(
             1 for p in processed if p.compliance.status == ComplianceStatus.BLOCK
         )
+        _, _, _, live_1688_ready = self.sourcing._resolve_1688_credentials()
         return {
+            "source_mode": "live_1688_api" if live_1688_ready else "sample_catalog",
             "keyword_metrics": [m.model_dump(mode="json") for m in keyword_metrics],
             "processed_products": [p.model_dump(mode="json") for p in processed],
             "processed_count": len(processed),
