@@ -83,6 +83,9 @@
     .nowrap { white-space: nowrap; }
     .action-row { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
     .action-row button { padding: 7px 10px; font-size: 12px; white-space: nowrap; }
+    .action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, auto)); gap: 5px; width: max-content; }
+    .action-grid button { padding: 6px 8px; font-size: 12px; white-space: nowrap; text-align: center; }
+    .product-title-cell { min-width: 250px; }
     .badge {
       display: inline-block;
       padding: 2px 8px;
@@ -569,7 +572,7 @@
               : '<span class="badge CONFIGURED">대기</span>';
             const tr = document.createElement('tr');
             tr.innerHTML = `
-              <td><strong>${p.localization.naver_title}</strong><br><small style="color:#94a3b8">${p.product_id}</small></td>
+              <td class="product-title-cell"><strong>${p.localization.naver_title}</strong><br><small style="color:#94a3b8">${p.product_id}</small></td>
               <td class="nowrap">${p.candidate.platform}</td>
               <td class="nowrap"><span class="badge ${p.compliance.status}">${p.compliance.status}</span></td>
               <td class="nowrap">${naverP}원 / ${coupangP}원</td>
@@ -577,12 +580,12 @@
               <td class="nowrap">${verdictCell}</td>
               <td class="nowrap"><span class="badge ${p.review_status}">${p.review_status}</span></td>
               <td class="nowrap">
-                <div class="action-row">
+                <div class="action-grid">
                   <button class="btn-ghost" onclick='inspectProduct(${JSON.stringify(p.product_id)})'>상세</button>
                   <button class="btn-ok" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "APPROVED")'>승인</button>
                   <button class="btn-danger" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "REJECTED")'>반려</button>
-                  <button class="btn-ghost" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER"], true)'>비공개 등록(네이버)</button>
                   <button class="btn-primary" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER", "COUPANG"], false)'>등록</button>
+                  <button class="btn-ghost" title="비공개 등록(네이버)" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER"], true)'>비공개(네이버)</button>
                   <button class="btn-ghost" style="color:#f87171;border:1px solid rgba(248,113,113,.35);" onclick='deleteProduct(${JSON.stringify(p.product_id)})'>삭제</button>
                 </div>
               </td>
