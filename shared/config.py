@@ -42,8 +42,6 @@ class Settings(BaseSettings):
     # Korean Marketplaces
     naver_client_id: str = Field(default="", alias="NAVER_CLIENT_ID")
     naver_client_secret: str = Field(default="", alias="NAVER_CLIENT_SECRET")
-    naver_search_client_id: str = Field(default="", alias="NAVER_SEARCH_CLIENT_ID")
-    naver_search_client_secret: str = Field(default="", alias="NAVER_SEARCH_CLIENT_SECRET")
     naver_auth_url: str = Field(
         default="https://nid.naver.com/oauth2.0/authorize",
         alias="NAVER_AUTH_URL",
@@ -60,6 +58,8 @@ class Settings(BaseSettings):
     coupang_access_key: str = Field(default="", alias="COUPANG_ACCESS_KEY")
     coupang_secret_key: str = Field(default="", alias="COUPANG_SECRET_KEY")
     coupang_vendor_id: str = Field(default="", alias="COUPANG_VENDOR_ID")
+    coupang_partners_access_key: str = Field(default="", alias="COUPANG_PARTNERS_ACCESS_KEY")
+    coupang_partners_secret_key: str = Field(default="", alias="COUPANG_PARTNERS_SECRET_KEY")
 
     # Compliance & Customs
     kipris_api_key: str = Field(default="", alias="KIPRIS_API_KEY")

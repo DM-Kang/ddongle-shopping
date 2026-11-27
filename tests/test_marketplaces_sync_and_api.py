@@ -526,12 +526,13 @@ class MarketplacesSyncAndApiTests(unittest.TestCase):
         pid = prod["product_id"]
         bench = prod.get("market_benchmark")
         self.assertIsNotNone(bench)
-        self.assertEqual(bench["data_source"], "estimated_benchmark")
-        self.assertIn(bench["verdict"], {"RECOMMENDED", "CAUTION", "NOT_RECOMMENDED"})
-        self.assertGreater(bench["naver"]["lowest_price_krw"], 0)
-        self.assertGreater(bench["coupang"]["lowest_price_krw"], 0)
+        self.assertEqual(bench["data_source"], "unverified")
+        self.assertEqual(bench["verdict"], "UNVERIFIED")
+        self.assertEqual(bench["verdict_label"], "최저가 확인 필요")
+        self.assertIsNone(bench["naver"]["lowest_price_krw"])
+        self.assertIsNone(bench["coupang"]["lowest_price_krw"])
 
-        # Manual override far below breakeven -> NOT_RECOMMENDED
+        # Manual override far below breakeven (like 22,500 / 24,060 on high-cost tumbler) -> NOT_RECOMMENDED
         low_res = self.client.post(
             f"/api/products/{pid}/benchmark",
             json={"naver_lowest_krw": 5000, "coupang_lowest_krw": 5500},

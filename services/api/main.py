@@ -15,6 +15,7 @@ from services.connections.manager import ConnectionManager
 from services.localization.copy_architect import THEME_PRESETS
 from services.marketplaces.coupang import CoupangWingAdapter
 from services.marketplaces.naver import NaverSmartStoreAdapter
+from services.sourcing.connectors import _SAMPLE_ITEM_IDS, build_china_search_url
 from services.sourcing.demand import DemandAnalyzer
 from services.sync.fulfillment import (
     MarketplaceOrderCollector,
@@ -412,6 +413,11 @@ def create_app(
         req: BenchmarkRefreshRequest | None = None,
     ) -> Any:
         studio_cfg = repository.get_studio_settings()
+        cand = product_obj.candidate
+        if cand.source_item_id in _SAMPLE_ITEM_IDS:
+            cand.is_sample = True
+        if not cand.source_search_url:
+            cand.source_search_url = build_china_search_url(cand.platform, cand.raw_title)
         product_obj.market_benchmark = orchestrator.benchmark.evaluate(
             naver_title=product_obj.localization.naver_title,
             pricing_by_market=product_obj.pricing_by_market,
@@ -420,8 +426,12 @@ def create_app(
             query_override=req.query_override if req else None,
             naver_lowest_override_krw=req.naver_lowest_krw if req else None,
             coupang_lowest_override_krw=req.coupang_lowest_krw if req else None,
-            naver_search_client_id=studio_cfg.naver_search_client_id or cfg.naver_search_client_id,
-            naver_search_client_secret=studio_cfg.naver_search_client_secret or cfg.naver_search_client_secret,
+            coupang_partners_access_key=(
+                studio_cfg.coupang_partners_access_key or cfg.coupang_partners_access_key
+            ),
+            coupang_partners_secret_key=(
+                studio_cfg.coupang_partners_secret_key or cfg.coupang_partners_secret_key
+            ),
         )
         repository.save_product(product_obj)
         return product_obj

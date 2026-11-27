@@ -124,6 +124,8 @@ class SourcingCandidate(BaseModel):
     ocr_texts: list[str] = Field(default_factory=list)
     options: list[SourceOption] = Field(default_factory=list)
     seller: SellerReliability
+    is_sample: bool = False
+    source_search_url: str = ""
     raw_snapshot: dict[str, Any] = Field(default_factory=dict)
     collected_at: datetime = Field(default_factory=utc_now)
 
@@ -220,6 +222,7 @@ class SellabilityVerdict(str, Enum):
     RECOMMENDED = "RECOMMENDED"
     CAUTION = "CAUTION"
     NOT_RECOMMENDED = "NOT_RECOMMENDED"
+    UNVERIFIED = "UNVERIFIED"
 
 
 class CompetitorListing(BaseModel):
@@ -343,8 +346,8 @@ class StudioSettings(BaseModel):
     default_as_phone: str = "010-0000-0000"
     default_return_fee_krw: int = Field(default=5000, ge=0)
     default_exchange_fee_krw: int = Field(default=10000, ge=0)
-    naver_search_client_id: str = ""
-    naver_search_client_secret: str = ""
+    coupang_partners_access_key: str = ""
+    coupang_partners_secret_key: str = ""
 
 
 class FulfillmentStage(str, Enum):

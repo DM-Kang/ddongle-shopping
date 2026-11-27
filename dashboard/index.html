@@ -83,8 +83,23 @@
     .nowrap { white-space: nowrap; }
     .action-row { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
     .action-row button { padding: 7px 10px; font-size: 12px; white-space: nowrap; }
-    .action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, auto)); gap: 5px; width: max-content; }
-    .action-grid button { padding: 6px 8px; font-size: 12px; white-space: nowrap; text-align: center; }
+    .action-stack { display: flex; flex-direction: column; gap: 6px; width: 178px; }
+    .action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+    .action-grid.danger-zone { padding-top: 6px; border-top: 1px dashed rgba(148, 163, 184, 0.22); }
+    .action-stack button {
+      width: 100%;
+      padding: 5px 6px;
+      font-size: 11.5px;
+      line-height: 1.25;
+      white-space: nowrap;
+      text-align: center;
+      border-radius: 6px;
+      transition: background .15s, border-color .15s, color .15s;
+    }
+    .btn-sub-primary { background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+    .btn-sub-primary:hover { background: rgba(56, 189, 248, 0.26); border-color: rgba(56, 189, 248, 0.65); }
+    .btn-danger-soft { background: rgba(239, 68, 68, 0.08); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.28); }
+    .btn-danger-soft:hover { background: rgba(239, 68, 68, 0.24); color: #fff; border-color: rgba(239, 68, 68, 0.55); }
     .product-title-cell { min-width: 250px; }
     .badge {
       display: inline-block;
@@ -96,6 +111,7 @@
     .PASS, .APPROVED, .SYNCED, .DOMESTIC_DISPATCHED, .CONNECTED, .RECOMMENDED { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
     .REVIEW, .PENDING_REVIEW, .NEW, .PCCC_VERIFIED, .CHINA_PURCHASED, .FORWARDER_SUBMITTED, .CUSTOMS_CLEARED, .AWAITING_COURIER_PICKUP, .CONFIGURED, .CAUTION { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
     .BLOCK, .REJECTED, .FAILED, .HOLD_INVALID_PCCC, .HOLD_OUT_OF_STOCK, .HOLD_NEGATIVE_MARGIN, .HOLD_APPROVAL_REQUIRED, .DISCONNECTED, .EXPIRED, .ERROR, .NOT_RECOMMENDED { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+    .UNVERIFIED { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
     .conn-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
     .conn-grid > .card { min-width: 0; }
     .conn-meta { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 12px; color: #cbd5e1; margin-top: 10px; overflow-wrap: anywhere; word-break: break-word; display: grid; gap: 6px; }
@@ -231,7 +247,7 @@
     <section class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
         <h2 style="margin:0;font-size:16px;">Human-in-the-Loop 검수 큐</h2>
-        <button class="btn-ghost" style="padding:7px 12px;font-size:12px;" onclick="benchmarkAllProducts()">전체 시장 최저가 재조회</button>
+        <button class="btn-ghost" style="padding:7px 12px;font-size:12px;" onclick="benchmarkAllProducts()">쿠팡 최저가 일괄 조회</button>
       </div>
       <div style="overflow-x:auto;">
       <table>
@@ -262,7 +278,7 @@
               <input id="bench-naver-input" type="number" min="100" step="100" placeholder="네이버 최저가" style="width:115px;padding:5px 8px;font-size:12px;" />
               <input id="bench-coupang-input" type="number" min="100" step="100" placeholder="쿠팡 최저가" style="width:115px;padding:5px 8px;font-size:12px;" />
               <button class="btn-ghost" style="padding:5px 10px;font-size:12px;" onclick="refreshBenchmarkSelected(true)">최저가 수동 적용</button>
-              <button class="btn-primary" style="padding:5px 10px;font-size:12px;" onclick="refreshBenchmarkSelected(false)">시세 재조회</button>
+              <button class="btn-primary" style="padding:5px 10px;font-size:12px;" onclick="refreshBenchmarkSelected(false)">쿠팡 API 재조회</button>
             </div>
           </div>
           <iframe
@@ -462,12 +478,12 @@
             <input id="set-exchange-fee" type="number" min="0" step="500" value="10000" />
           </div>
           <div class="field">
-            <label for="set-naver-search-id">네이버 쇼핑 검색 API Client ID (실시간 최저가 조회용)</label>
-            <input id="set-naver-search-id" type="text" placeholder="developers.naver.com 발급 Client ID (선택)" />
+            <label for="set-cp-partners-ak">쿠팡 파트너스 API Access Key (쿠팡 최저가 자동 조회)</label>
+            <input id="set-cp-partners-ak" type="text" placeholder="partners.coupang.com > 추가기능 > 파트너스 API" />
           </div>
           <div class="field">
-            <label for="set-naver-search-secret">네이버 쇼핑 검색 API Client Secret</label>
-            <input id="set-naver-search-secret" type="password" placeholder="developers.naver.com Client Secret (선택)" />
+            <label for="set-cp-partners-sk">쿠팡 파트너스 API Secret Key</label>
+            <input id="set-cp-partners-sk" type="password" placeholder="쿠팡 파트너스 API Secret Key" />
           </div>
         </div>
 
@@ -561,32 +577,53 @@
             const naverP = p.pricing_by_market.NAVER ? p.pricing_by_market.NAVER.recommended_price_krw.toLocaleString() : '-';
             const coupangP = p.pricing_by_market.COUPANG ? p.pricing_by_market.COUPANG.recommended_price_krw.toLocaleString() : '-';
             const b = p.market_benchmark;
-            const navLow = b && b.naver && b.naver.lowest_price_krw ? b.naver.lowest_price_krw.toLocaleString() : '-';
-            const cpLow = b && b.coupang && b.coupang.lowest_price_krw ? b.coupang.lowest_price_krw.toLocaleString() : '-';
-            const srcTag = !b ? '' : (b.data_source === 'naver_shopping_api' ? '실조회' : (b.data_source === 'manual_override' ? '수동입력' : '추정시세'));
-            const lowestCell = b
-              ? `${navLow}원 / ${cpLow}원<br><small style="color:#94a3b8">${srcTag}</small>`
-              : '<span style="color:#94a3b8">미조회</span>';
+            const navFound = Boolean(b && b.naver && b.naver.found && b.naver.lowest_price_krw);
+            const cpFound = Boolean(b && b.coupang && b.coupang.found && b.coupang.lowest_price_krw);
+            const navLow = navFound ? `${b.naver.lowest_price_krw.toLocaleString()}원` : '미조회';
+            const cpLow = cpFound ? `${b.coupang.lowest_price_krw.toLocaleString()}원` : '미조회';
+            const srcTag = !b ? '' : (
+              b.data_source === 'coupang_partners_api' ? '쿠팡 API 실조회'
+              : (b.data_source === 'manual_and_coupang_api' ? '쿠팡 API + 수동'
+                : (b.data_source === 'manual_override' ? '직접 확인' : '확인 전'))
+            );
+            const navSearchLink = b?.naver?.search_url
+              ? `<a href="${escapeHtml(b.naver.search_url)}" target="_blank" rel="noopener" style="color:#38bdf8;text-decoration:none;">네이버↗</a>`
+              : '';
+            const cpSearchLink = b?.coupang?.search_url
+              ? `<a href="${escapeHtml(b.coupang.search_url)}" target="_blank" rel="noopener" style="color:#38bdf8;text-decoration:none;">쿠팡↗</a>`
+              : '';
+            const lowestCell = !b
+              ? '<span style="color:#94a3b8">확인 전</span>'
+              : ((!navFound && !cpFound)
+                  ? `<span style="color:#94a3b8">직접 확인 필요</span><br><small style="color:#94a3b8">${navSearchLink} · ${cpSearchLink}</small>`
+                  : `${navLow} / ${cpLow}<br><small style="color:#94a3b8">${srcTag}</small>`);
             const verdictCell = b
               ? `<span class="badge ${escapeHtml(b.verdict)}" title="${escapeHtml(b.reason)}">${escapeHtml(b.verdict_label)}</span>`
-              : '<span class="badge CONFIGURED">대기</span>';
+              : '<span class="badge UNVERIFIED">최저가 확인 필요</span>';
+            const platformTag = p.candidate.is_sample
+              ? `<br><small style="color:#fbbf24" title="가상 샘플 카탈로그 데이터 (실제 1688/타오바오 연동 전)">샘플(가상)</small>`
+              : '';
             const tr = document.createElement('tr');
             tr.innerHTML = `
               <td class="product-title-cell"><strong>${p.localization.naver_title}</strong><br><small style="color:#94a3b8">${p.product_id}</small></td>
-              <td class="nowrap">${p.candidate.platform}</td>
+              <td class="nowrap">${p.candidate.platform}${platformTag}</td>
               <td class="nowrap"><span class="badge ${p.compliance.status}">${p.compliance.status}</span></td>
               <td class="nowrap">${naverP}원 / ${coupangP}원</td>
               <td class="nowrap">${lowestCell}</td>
               <td class="nowrap">${verdictCell}</td>
               <td class="nowrap"><span class="badge ${p.review_status}">${p.review_status}</span></td>
               <td class="nowrap">
-                <div class="action-grid">
-                  <button class="btn-ghost" onclick='inspectProduct(${JSON.stringify(p.product_id)})'>상세</button>
-                  <button class="btn-ok" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "APPROVED")'>승인</button>
-                  <button class="btn-danger" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "REJECTED")'>반려</button>
-                  <button class="btn-primary" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER", "COUPANG"], false)'>등록</button>
-                  <button class="btn-ghost" title="비공개 등록(네이버)" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER"], true)'>비공개(네이버)</button>
-                  <button class="btn-ghost" style="color:#f87171;border:1px solid rgba(248,113,113,.35);" onclick='deleteProduct(${JSON.stringify(p.product_id)})'>삭제</button>
+                <div class="action-stack">
+                  <div class="action-grid">
+                    <button class="btn-ghost" onclick='inspectProduct(${JSON.stringify(p.product_id)})'>상세</button>
+                    <button class="btn-ok" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "APPROVED")'>승인</button>
+                    <button class="btn-sub-primary" title="비공개 등록(네이버)" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER"], true)'>네이버 비공개</button>
+                    <button class="btn-primary" title="네이버·쿠팡 등록" onclick='publishProduct(${JSON.stringify(p.product_id)}, ["NAVER", "COUPANG"], false)'>전체 등록</button>
+                  </div>
+                  <div class="action-grid danger-zone">
+                    <button class="btn-danger-soft" onclick='reviewProduct(${JSON.stringify(p.product_id)}, "REJECTED")'>반려</button>
+                    <button class="btn-danger-soft" onclick='deleteProduct(${JSON.stringify(p.product_id)})'>삭제</button>
+                  </div>
                 </div>
               </td>
             `;
@@ -762,6 +799,7 @@
     .pill-PASS, .pill-CLEARED, .pill-DOMESTIC_DISPATCHED, .pill-RECOMMENDED { background: #dcfce7; color: #166534; }
     .pill-REVIEW, .pill-CAUTION { background: #fef3c7; color: #92400e; }
     .pill-BLOCK, .pill-NOT_RECOMMENDED { background: #fee2e2; color: #991b1b; }
+    .pill-UNVERIFIED { background: #e2e8f0; color: #475569; }
     ul { margin: 6px 0 0; padding-left: 20px; }
     table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
     th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; }
@@ -805,8 +843,10 @@
             <span class="pill pill-${escapeHtml(c.status)}">${escapeHtml(c.status)}</span>
           </div>
           <div style="font-size:12px;color:#475569;margin-top:6px;">
-            플랫폼: <strong>${escapeHtml(cand.platform)}</strong> · 판매방식: <strong>${bizLabel}</strong> · 판매자: <strong>${escapeHtml(cand.seller.seller_name)}</strong> (${escapeHtml(cand.seller.grade)}등급, ${cand.seller.score}점)
-            <br>원본 링크: <a href="${escapeHtml(cand.source_url)}" target="_blank" rel="noopener">${escapeHtml(cand.source_url)}</a>
+            플랫폼: <strong>${escapeHtml(cand.platform)}</strong>${cand.is_sample ? ' <span class="pill pill-REVIEW">샘플 카탈로그</span>' : ''} · 판매방식: <strong>${bizLabel}</strong> · 판매자: <strong>${escapeHtml(cand.seller.seller_name)}</strong> (${escapeHtml(cand.seller.grade)}등급, ${cand.seller.score}점)
+            ${cand.is_sample
+              ? `<div class="callout-warn" style="margin-top:8px;margin-bottom:0;"><strong>안내:</strong> 이 항목은 1688 실서버 API 연동 전 테스트용 <strong>샘플 카탈로그</strong> 데이터이므로 원본 상품 ID(<code>${escapeHtml(cand.source_item_id)}</code>) 링크가 실제 페이지와 다를 수 있습니다. <a href="${escapeHtml(cand.source_search_url || cand.source_url)}" target="_blank" rel="noopener">실제 ${escapeHtml(cand.platform)} 키워드 검색 결과 보기 ↗</a></div>`
+              : `<br>원본 링크: <a href="${escapeHtml(cand.source_url)}" target="_blank" rel="noopener">${escapeHtml(cand.source_url)}</a>`}
           </div>
         </header>
 
@@ -845,13 +885,23 @@
             if (!bm) {
               return '<div class="notice">시장 최저가 벤치마크가 아직 생성되지 않았습니다. 상단 <strong>시세 재조회</strong> 버튼을 눌러 주세요.</div>';
             }
-            const bmCls = bm.verdict === 'RECOMMENDED' ? 'callout-ok' : (bm.verdict === 'CAUTION' ? 'callout-warn' : 'callout-danger');
-            const srcLabel = bm.data_source === 'naver_shopping_api' ? '네이버 쇼핑 API 실조회' : (bm.data_source === 'manual_override' ? '운영자 직접 입력값' : '키워드/원가 기반 추정 시세 (설정 탭에 네이버 검색 API 키 입력 시 실조회)');
+            const bmCls = bm.verdict === 'RECOMMENDED'
+              ? 'callout-ok'
+              : (bm.verdict === 'CAUTION'
+                  ? 'callout-warn'
+                  : (bm.verdict === 'NOT_RECOMMENDED' ? 'callout-danger' : 'callout-info'));
+            const srcLabel = bm.data_source === 'coupang_partners_api'
+              ? '쿠팡 파트너스 공식 API 실조회'
+              : (bm.data_source === 'manual_and_coupang_api'
+                  ? '쿠팡 파트너스 API 실조회 + 네이버 직접 확인'
+                  : (bm.data_source === 'manual_override' ? '운영자 직접 확인·입력' : '최저가 입력 대기 (쿠팡 파트너스 API 키 미설정)'));
             const nvB = bm.naver || {};
             const cpB = bm.coupang || {};
-            const vTxt = (v) => v === 'RECOMMENDED' ? '판매 추천' : (v === 'CAUTION' ? '가격 주의' : '판매 비추천');
-            const fmtGap = (g, pct) => {
-              if (g === undefined || g === null) return '-';
+            const vTxt = (v) => v === 'RECOMMENDED'
+              ? '판매 추천'
+              : (v === 'CAUTION' ? '가격 주의' : (v === 'NOT_RECOMMENDED' ? '판매 비추천' : '확인 필요'));
+            const fmtGap = (found, g, pct) => {
+              if (!found || g === undefined || g === null) return '-';
               const sign = g > 0 ? '+' : '';
               return `${sign}${Number(g).toLocaleString()}원 (${sign}${(Number(pct || 0) * 100).toFixed(1)}%)`;
             };
@@ -873,9 +923,9 @@
                 </thead>
                 <tbody>
                   <tr><td>우리 권장 판매가</td><td class="num">${fmtWon(naver?.recommended_price_krw)}</td><td class="num">${fmtWon(coupang?.recommended_price_krw)}</td></tr>
-                  <tr><td><strong>시장 최저가</strong></td><td class="num"><strong>${fmtWon(nvB.lowest_price_krw)}</strong></td><td class="num"><strong>${fmtWon(cpB.lowest_price_krw)}</strong></td></tr>
-                  <tr><td>권장가 vs 최저가 격차</td><td class="num">${fmtGap(nvB.price_gap_krw, nvB.price_gap_pct)}</td><td class="num">${fmtGap(cpB.price_gap_krw, cpB.price_gap_pct)}</td></tr>
-                  <tr><td><strong>최저가 맞대응 시 순이익</strong></td><td class="num"><strong>${fmtWon(nvB.margin_at_lowest_krw)} (${fmtPct(nvB.margin_rate_at_lowest)})</strong></td><td class="num"><strong>${fmtWon(cpB.margin_at_lowest_krw)} (${fmtPct(cpB.margin_rate_at_lowest)})</strong></td></tr>
+                  <tr><td><strong>시장 최저가</strong></td><td class="num"><strong>${nvB.found ? fmtWon(nvB.lowest_price_krw) : '미조회'}</strong></td><td class="num"><strong>${cpB.found ? fmtWon(cpB.lowest_price_krw) : '미조회'}</strong></td></tr>
+                  <tr><td>권장가 vs 최저가 격차</td><td class="num">${fmtGap(nvB.found, nvB.price_gap_krw, nvB.price_gap_pct)}</td><td class="num">${fmtGap(cpB.found, cpB.price_gap_krw, cpB.price_gap_pct)}</td></tr>
+                  <tr><td><strong>최저가 맞대응 시 순이익</strong></td><td class="num"><strong>${nvB.found ? `${fmtWon(nvB.margin_at_lowest_krw)} (${fmtPct(nvB.margin_rate_at_lowest)})` : '-'}</strong></td><td class="num"><strong>${cpB.found ? `${fmtWon(cpB.margin_at_lowest_krw)} (${fmtPct(cpB.margin_rate_at_lowest)})` : '-'}</strong></td></tr>
                   <tr><td>마켓별 판정 / 직접 검색</td><td class="num">${vTxt(nvB.verdict)} · <a href="${escapeHtml(nvB.search_url)}" target="_blank" rel="noopener">네이버 확인 ↗</a></td><td class="num">${vTxt(cpB.verdict)} · <a href="${escapeHtml(cpB.search_url)}" target="_blank" rel="noopener">쿠팡 확인 ↗</a></td></tr>
                 </tbody>
               </table>
@@ -1307,8 +1357,8 @@
       document.getElementById('set-as-phone').value = cfg.default_as_phone || '010-0000-0000';
       document.getElementById('set-return-fee').value = cfg.default_return_fee_krw ?? 5000;
       document.getElementById('set-exchange-fee').value = cfg.default_exchange_fee_krw ?? 10000;
-      document.getElementById('set-naver-search-id').value = cfg.naver_search_client_id || '';
-      document.getElementById('set-naver-search-secret').value = cfg.naver_search_client_secret || '';
+      document.getElementById('set-cp-partners-ak').value = cfg.coupang_partners_access_key || '';
+      document.getElementById('set-cp-partners-sk').value = cfg.coupang_partners_secret_key || '';
       document.getElementById('set-use-llm').checked = Boolean(cfg.use_llm_copy);
       document.getElementById('set-clean-ocr').checked = Boolean(cfg.auto_clean_ocr);
 
@@ -1403,8 +1453,8 @@
         default_as_phone: document.getElementById('set-as-phone').value.trim() || '010-0000-0000',
         default_return_fee_krw: parseInt(document.getElementById('set-return-fee').value || '5000', 10),
         default_exchange_fee_krw: parseInt(document.getElementById('set-exchange-fee').value || '10000', 10),
-        naver_search_client_id: document.getElementById('set-naver-search-id').value.trim(),
-        naver_search_client_secret: document.getElementById('set-naver-search-secret').value.trim(),
+        coupang_partners_access_key: document.getElementById('set-cp-partners-ak').value.trim(),
+        coupang_partners_secret_key: document.getElementById('set-cp-partners-sk').value.trim(),
       };
       const res = await fetch('/api/settings/studio', {
         method: 'POST',

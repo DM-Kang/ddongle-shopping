@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote_plus, urlparse
 
 import httpx
 
@@ -263,6 +263,22 @@ _SAMPLE_CATALOG: list[dict[str, Any]] = [
 ]
 
 
+_SAMPLE_ITEM_IDS: set[str] = {str(item["source_item_id"]) for item in _SAMPLE_CATALOG}
+
+
+def build_china_search_url(platform: ChinaPlatform | str, keyword_or_title: str) -> str:
+    """Build a real working search URL on 1688, Taobao, Tmall, or AliExpress."""
+    plat = platform.value if isinstance(platform, ChinaPlatform) else str(platform).lower()
+    q = quote_plus((keyword_or_title or "").strip()[:60])
+    if plat == ChinaPlatform.ALI_1688.value:
+        return f"https://s.1688.com/selloffer/offer_search.htm?keywords={q}"
+    if plat == ChinaPlatform.ALIEXPRESS.value:
+        return f"https://www.aliexpress.com/wholesale?SearchText={q}"
+    if plat == ChinaPlatform.TMALL.value:
+        return f"https://list.tmall.com/search_product.htm?q={q}"
+    return f"https://s.taobao.com/search?q={q}"
+
+
 def detect_platform(url: str) -> ChinaPlatform:
     """Detect which Chinese sourcing platform a URL belongs to."""
     host = urlparse(url).netloc.lower()
@@ -341,6 +357,7 @@ class ChinaSourcingService:
         self,
         data: dict[str, Any],
         url_override: str | None = None,
+        is_sample: bool = False,
     ) -> SourcingCandidate:
         seller_raw = data["seller"]
         seller = calculate_seller_reliability(
@@ -354,6 +371,10 @@ class ChinaSourcingService:
         source_url = url_override or data["source_url"]
         platform = data.get("platform") or detect_platform(source_url)
         item_id = data.get("source_item_id") or extract_item_id(source_url)
+        search_url = str(data.get("source_search_url") or "") or build_china_search_url(
+            platform,
+            data["raw_title"],
+        )
         return SourcingCandidate(
             platform=platform,
             source_item_id=str(item_id),
@@ -370,6 +391,8 @@ class ChinaSourcingService:
             ocr_texts=list(data.get("ocr_texts", [])),
             options=options,
             seller=seller,
+            is_sample=is_sample,
+            source_search_url=search_url,
             raw_snapshot=dict(data),
         )
 
@@ -428,7 +451,9 @@ class ChinaSourcingService:
 
         live_data = self._fetch_via_official_api(platform, item_id)
 
+        is_sample = False
         if live_data is None:
+            is_sample = item_id in _SAMPLE_ITEM_IDS
             template = dict(_SAMPLE_CATALOG[0])
             for sample in _SAMPLE_CATALOG:
                 if sample["source_item_id"] == item_id or sample["platform"] == platform:
@@ -442,7 +467,7 @@ class ChinaSourcingService:
         if overrides:
             live_data.update({k: v for k, v in overrides.items() if v is not None})
 
-        return self._build_candidate_from_dict(live_data, url_override=url)
+        return self._build_candidate_from_dict(live_data, url_override=url, is_sample=is_sample)
 
     def search_candidates(
         self,
@@ -475,12 +500,12 @@ class ChinaSourcingService:
             if allowed and item["platform"] not in allowed:
                 continue
             if not kw_lower or any(k in kw_lower or kw_lower in k for k in item["match_keywords"]):
-                matched.append(self._build_candidate_from_dict(item))
+                matched.append(self._build_candidate_from_dict(item, is_sample=True))
 
         if not matched:
             for item in _SAMPLE_CATALOG:
                 if allowed and item["platform"] not in allowed:
                     continue
-                matched.append(self._build_candidate_from_dict(item))
+                matched.append(self._build_candidate_from_dict(item, is_sample=True))
 
         return matched[:limit]

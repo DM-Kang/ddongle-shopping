@@ -127,8 +127,12 @@ class SourcingPipelineOrchestrator:
             pricing_by_market=pricing_by_market,
             compliance=compliance_report,
             category_hint=candidate.category_hint,
-            naver_search_client_id=studio_cfg.naver_search_client_id or self.settings.naver_search_client_id,
-            naver_search_client_secret=studio_cfg.naver_search_client_secret or self.settings.naver_search_client_secret,
+            coupang_partners_access_key=(
+                studio_cfg.coupang_partners_access_key or self.settings.coupang_partners_access_key
+            ),
+            coupang_partners_secret_key=(
+                studio_cfg.coupang_partners_secret_key or self.settings.coupang_partners_secret_key
+            ),
         )
 
         product = CanonicalProduct(
